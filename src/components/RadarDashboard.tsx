@@ -78,6 +78,8 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
   const [viewTrainsModalRadar, setViewTrainsModalRadar] = useState<ServerRadarJob | null>(null);
   const [isScanningId, setIsScanningId] = useState<string | null>(null);
   const [isPausingAll, setIsPausingAll] = useState(false);
+  const [togglingSmartId, setTogglingSmartId] = useState<string | null>(null);
+  const [isTogglingSmartAll, setIsTogglingSmartAll] = useState<boolean>(false);
   const [pauseBannerNotice, setPauseBannerNotice] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [confirmModal, setConfirmModal] = useState<{
@@ -248,6 +250,49 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
     }
   };
 
+  // Smart Interval (AI-Driven Adaptive Mode) helpers & handlers
+  const smartRadarsCount = activeRadars.filter((r) => r.smartIntervalEnabled !== false).length;
+  const allSmartActive = activeRadars.length > 0 && smartRadarsCount === activeRadars.length;
+
+  const handleToggleSmartInterval = async (radar: ServerRadarJob) => {
+    setTogglingSmartId(radar.id);
+    const targetState = radar.smartIntervalEnabled === false;
+    try {
+      await RadarApiService.toggleSmartInterval(radar.id, targetState);
+      setPauseBannerNotice(
+        targetState
+          ? `⚡ Smart Interval enabled for ${radar.trainName || radar.trainNumber || 'Radar'}. AI will adapt frequency based on its specific PRS gateway success rate.`
+          : `⏸️ Smart Interval disabled for ${radar.trainName || radar.trainNumber || 'Radar'}. Reverted to static fixed interval.`
+      );
+      setTimeout(() => setPauseBannerNotice(null), 5000);
+      onRefreshRadars();
+    } catch (err) {
+      console.error('Toggle smart interval error:', err);
+    } finally {
+      setTogglingSmartId(null);
+    }
+  };
+
+  const handleToggleAllSmartInterval = async () => {
+    if (activeRadars.length === 0) return;
+    setIsTogglingSmartAll(true);
+    const targetState = !allSmartActive;
+    try {
+      await RadarApiService.toggleAllSmartInterval(targetState);
+      setPauseBannerNotice(
+        targetState
+          ? `⚡ Smart Interval enabled on all ${activeRadars.length} active radars. Each job will auto-tune frequency according to its individual success rate.`
+          : `⏸️ Smart Interval turned off across all radars. Switched to standard static intervals.`
+      );
+      setTimeout(() => setPauseBannerNotice(null), 5000);
+      onRefreshRadars();
+    } catch (err) {
+      console.error('Failed to toggle smart interval globally:', err);
+    } finally {
+      setIsTogglingSmartAll(false);
+    }
+  };
+
   const handleExecuteDeleteSelected = async () => {
     if (currentTabSelectedIds.length === 0) return;
     setIsDeletingBulk(true);
@@ -374,7 +419,30 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex items-center space-x-2 flex-wrap gap-y-2">
+          {activeRadars.length > 0 && (
+            <button
+              type="button"
+              onClick={handleToggleAllSmartInterval}
+              disabled={isTogglingSmartAll}
+              className={`px-3.5 py-1.5 rounded-xl border text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer shadow-sm active:scale-95 disabled:opacity-50 ${
+                allSmartActive
+                  ? 'border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300'
+                  : 'border-slate-700 bg-slate-800 hover:bg-slate-750 text-slate-300'
+              }`}
+              title="Toggle AI-driven Smart Interval adaptive mode for all active radars"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+              <span>
+                {isTogglingSmartAll
+                  ? 'Updating...'
+                  : allSmartActive
+                  ? `Smart Interval (${smartRadarsCount}/${activeRadars.length} ON)`
+                  : `Enable Smart Interval (${smartRadarsCount}/${activeRadars.length})`}
+              </span>
+            </button>
+          )}
+
           {activelyRunningRadars.length > 0 && (
             <button
               type="button"
@@ -399,17 +467,27 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
         </div>
       </div>
 
-      {/* Notice Banner when Radars are Paused */}
+      {/* Notice Banner for Pause or Smart Interval */}
       {pauseBannerNotice && (
-        <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-3.5 text-xs text-amber-200 flex items-center justify-between shadow-sm animate-in fade-in duration-200">
+        <div className={`border rounded-2xl p-3.5 text-xs flex items-center justify-between shadow-sm animate-in fade-in duration-200 ${
+          pauseBannerNotice.includes('Smart Interval')
+            ? 'bg-cyan-500/10 border-cyan-500/30 text-cyan-200'
+            : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+        }`}>
           <div className="flex items-center space-x-2.5">
-            <Pause className="w-4 h-4 text-amber-400 shrink-0" />
+            {pauseBannerNotice.includes('Smart Interval') ? (
+              <Sparkles className="w-4 h-4 text-cyan-400 shrink-0" />
+            ) : (
+              <Pause className="w-4 h-4 text-amber-400 shrink-0" />
+            )}
             <span>{pauseBannerNotice}</span>
           </div>
           <button
             type="button"
             onClick={() => setPauseBannerNotice(null)}
-            className="text-amber-400 hover:text-amber-200 p-1 cursor-pointer"
+            className={`p-1 cursor-pointer ${
+              pauseBannerNotice.includes('Smart Interval') ? 'text-cyan-400 hover:text-cyan-200' : 'text-amber-400 hover:text-amber-200'
+            }`}
             aria-label="Dismiss banner"
           >
             <X className="w-3.5 h-3.5" />
@@ -510,22 +588,45 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
           {/* Right: Actions */}
           <div className="flex items-center space-x-2 flex-wrap gap-y-1">
             {activeTab === 'ACTIVE' && (
-              <button
-                type="button"
-                onClick={handleExecutePauseAll}
-                disabled={isPausingAll || activelyRunningRadars.length === 0}
-                className="px-3.5 py-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 hover:text-amber-200 text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-sm active:scale-95"
-                title="Sets all active radar jobs to a 'PAUSED' status on the server to save bandwidth, without deleting the jobs"
-              >
-                <Pause className="w-3.5 h-3.5 text-amber-400" />
-                <span>
-                  {isPausingAll
-                    ? 'Pausing All...'
-                    : activelyRunningRadars.length === 0
-                    ? 'All Radars Paused'
-                    : `Pause All (${activelyRunningRadars.length})`}
-                </span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={handleToggleAllSmartInterval}
+                  disabled={isTogglingSmartAll || activeRadars.length === 0}
+                  className={`px-3.5 py-1.5 rounded-xl border text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer disabled:opacity-40 shadow-sm active:scale-95 ${
+                    allSmartActive
+                      ? 'border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300'
+                      : 'border-slate-700 bg-slate-800 hover:bg-slate-750 text-slate-300'
+                  }`}
+                  title="Toggle AI adaptive polling frequency mode across all active radars"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>
+                    {isTogglingSmartAll
+                      ? 'Updating...'
+                      : allSmartActive
+                      ? `Smart Interval (${smartRadarsCount}/${activeRadars.length} ON)`
+                      : `Enable Smart Interval (${smartRadarsCount}/${activeRadars.length})`}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleExecutePauseAll}
+                  disabled={isPausingAll || activelyRunningRadars.length === 0}
+                  className="px-3.5 py-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 hover:text-amber-200 text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-sm active:scale-95"
+                  title="Sets all active radar jobs to a 'PAUSED' status on the server to save bandwidth, without deleting the jobs"
+                >
+                  <Pause className="w-3.5 h-3.5 text-amber-400" />
+                  <span>
+                    {isPausingAll
+                      ? 'Pausing All...'
+                      : activelyRunningRadars.length === 0
+                      ? 'All Radars Paused'
+                      : `Pause All (${activelyRunningRadars.length})`}
+                  </span>
+                </button>
+              </>
             )}
 
             {hasSomeSelected && (
@@ -648,7 +749,9 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
                 isHighlighted={radar.id === highlightRadarId}
                 isScanning={isScanningId === radar.id}
                 isSelected={selectedIds.includes(radar.id)}
+                isTogglingSmartInterval={togglingSmartId === radar.id}
                 onToggleSelect={() => handleToggleSelectOne(radar.id)}
+                onToggleSmartInterval={() => handleToggleSmartInterval(radar)}
                 onViewTrains={() => setViewTrainsModalRadar(radar)}
                 onTogglePause={() => handleTogglePause(radar)}
                 onStop={() => handleStopRadar(radar.id)}
@@ -836,7 +939,9 @@ interface RadarCardProps {
   isHighlighted?: boolean;
   isScanning?: boolean;
   isSelected?: boolean;
+  isTogglingSmartInterval?: boolean;
   onToggleSelect?: () => void;
+  onToggleSmartInterval?: () => void;
   onViewTrains: () => void;
   onTogglePause: () => void;
   onStop: () => void;
@@ -850,7 +955,9 @@ const RadarCard: React.FC<RadarCardProps> = ({
   isHighlighted,
   isScanning,
   isSelected = false,
+  isTogglingSmartInterval = false,
   onToggleSelect,
+  onToggleSmartInterval,
   onViewTrains,
   onTogglePause,
   onStop,
@@ -880,6 +987,21 @@ const RadarCard: React.FC<RadarCardProps> = ({
   const isSeatFound = radar.status === 'SEAT_FOUND';
   const isPaused = radar.status === 'PAUSED';
   const isRoute = radar.mode === 'ROUTE';
+  const isSmartOn = radar.smartIntervalEnabled !== false;
+
+  const totalChecks = radar.checkCount || 0;
+  const successes = typeof radar.successCount === 'number'
+    ? radar.successCount
+    : Math.max(0, totalChecks - (radar.failureCount || 0));
+  const calculatedRate = totalChecks > 0
+    ? Math.min(100, Math.max(0, Math.round((successes / totalChecks) * 100)))
+    : 100;
+  const specificRate = typeof radar.specificSuccessRate === 'number'
+    ? radar.specificSuccessRate
+    : calculatedRate;
+  const intervalSec = radar.effectiveIntervalMs
+    ? Math.round(radar.effectiveIntervalMs / 1000)
+    : (isSmartOn ? 25 : 45);
 
   const monitoredCount = radar.monitoredTrains?.length || (isRoute ? 8 : 1);
 
@@ -1039,6 +1161,96 @@ const RadarCard: React.FC<RadarCardProps> = ({
             </div>
           </div>
         )}
+
+        {/* Smart Interval (AI-Driven Adaptive Mode) Section */}
+        <div className={`rounded-xl border p-3 sm:p-3.5 transition-all ${
+          isSmartOn
+            ? 'bg-gradient-to-r from-cyan-950/20 via-slate-900 to-blue-950/25 border-cyan-500/30 shadow-sm'
+            : 'bg-slate-950/40 border-slate-800 text-slate-400'
+        }`}>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start sm:items-center space-x-3">
+              <div className={`p-2 rounded-xl shrink-0 mt-0.5 sm:mt-0 ${
+                isSmartOn ? 'bg-cyan-500/20 text-cyan-400 ring-1 ring-cyan-500/30' : 'bg-slate-800 text-slate-500'
+              }`}>
+                <Sparkles className={`w-4 h-4 ${isSmartOn ? 'animate-pulse' : ''}`} />
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center space-x-2 flex-wrap gap-y-1">
+                  <span className="text-xs font-bold text-white flex items-center space-x-1.5">
+                    <span>Smart Interval</span>
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold uppercase tracking-wider ${
+                      isSmartOn
+                        ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                        : 'bg-slate-800 text-slate-400 border border-slate-700'
+                    }`}>
+                      {isSmartOn ? 'AI Adaptive Active' : 'Static Mode (Off)'}
+                    </span>
+                  </span>
+
+                  {/* Cadence Badge */}
+                  <span className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-bold border ${
+                    isSmartOn
+                      ? 'bg-blue-500/15 text-blue-300 border-blue-500/30'
+                      : 'bg-slate-800 text-slate-400 border-slate-700'
+                  }`}>
+                    Every {intervalSec}s
+                  </span>
+
+                  {/* Specific Radar Health / Success Rate */}
+                  <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                    specificRate >= 95
+                      ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                      : specificRate >= 80
+                      ? 'bg-blue-500/10 text-blue-400 border-blue-500/30'
+                      : specificRate >= 60
+                      ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                      : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                  }`}
+                  title={`${successes} successful checks out of ${totalChecks} total requests for this specific radar`}
+                  >
+                    🎯 {specificRate}% Radar Success
+                  </span>
+                </div>
+
+                {/* AI Adaptive Explanation */}
+                <p className="text-[11px] text-slate-300 leading-relaxed">
+                  {radar.smartIntervalReason || (isSmartOn
+                    ? `AI dynamically adjusts polling cadence from 10s–90s based on this specific radar's ${specificRate}% success rate to avoid gate friction.`
+                    : `Fixed ${intervalSec}s standard polling. Tap toggle to activate AI adaptive optimization.`
+                  )}
+                </p>
+              </div>
+            </div>
+
+            {/* Toggle Button */}
+            {onToggleSmartInterval && (
+              <div className="flex items-center space-x-2 self-end sm:self-center shrink-0">
+                <button
+                  type="button"
+                  onClick={onToggleSmartInterval}
+                  disabled={isTogglingSmartInterval}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer border shadow-sm active:scale-95 disabled:opacity-50 ${
+                    isSmartOn
+                      ? 'bg-cyan-600 hover:bg-cyan-500 border-cyan-400 text-white shadow-cyan-950/40'
+                      : 'bg-slate-800 hover:bg-slate-750 border-slate-700 text-slate-300'
+                  }`}
+                  title={isSmartOn ? 'Disable Smart Interval for this radar' : 'Enable Smart Interval for this radar'}
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>
+                    {isTogglingSmartInterval 
+                      ? 'Updating...' 
+                      : isSmartOn 
+                      ? 'Adaptive: ON' 
+                      : 'Enable Adaptive'}
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
 
         {/* Status Message Line */}
         <div className="text-xs text-slate-400 font-mono bg-slate-950/40 rounded-xl px-3 py-2 border border-slate-800/80 flex items-center justify-between">

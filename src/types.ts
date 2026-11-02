@@ -197,6 +197,11 @@ export interface ServerRadarJob {
   nextCheckAt?: string;
   checkCount: number;
   failureCount: number;
+  successCount?: number;
+  smartIntervalEnabled?: boolean;
+  effectiveIntervalMs?: number;
+  smartIntervalReason?: string;
+  specificSuccessRate?: number;
   lastStatusText?: string;
   lastError?: string;
   monitoredTrains: MonitoredTrainStatus[];

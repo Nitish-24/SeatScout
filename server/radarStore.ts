@@ -178,6 +178,26 @@ export class RadarStore {
     return count;
   }
 
+  /**
+   * Toggle Smart Interval for all radars belonging to a client
+   */
+  public static setSmartIntervalAll(enabled: boolean, clientId?: string): number {
+    const map = this.loadRadars();
+    let count = 0;
+    const nowIso = new Date().toISOString();
+    for (const [id, radar] of Array.from(map.entries())) {
+      if (clientId && radar.clientId && radar.clientId !== clientId) continue;
+      radar.smartIntervalEnabled = enabled;
+      radar.updatedAt = nowIso;
+      map.set(id, radar);
+      count++;
+    }
+    if (count > 0) {
+      this.persistRadars();
+    }
+    return count;
+  }
+
   public static deleteRadar(id: string): boolean {
     if (!id) return false;
     const cleanId = id.trim();

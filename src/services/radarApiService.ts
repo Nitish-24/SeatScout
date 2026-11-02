@@ -90,6 +90,28 @@ export class RadarApiService {
     return data.radar;
   }
 
+  public static async toggleSmartInterval(id: string, enabled?: boolean): Promise<ServerRadarJob> {
+    const res = await fetch(`/api/radar/${id}/smart-interval`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled })
+    });
+    if (!res.ok) throw new Error('Failed to toggle smart interval');
+    const data = await res.json();
+    return data.radar;
+  }
+
+  public static async toggleAllSmartInterval(enabled: boolean): Promise<{ success: boolean; count: number; enabled: boolean }> {
+    const clientId = getClientId();
+    const res = await fetch('/api/radar/smart-interval/all', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled, clientId })
+    });
+    if (!res.ok) throw new Error('Failed to toggle smart interval globally');
+    return await res.json();
+  }
+
   public static async deleteRadar(id: string): Promise<boolean> {
     const res = await fetch(`/api/radar/${id}`, { method: 'DELETE' });
     if (!res.ok) return false;

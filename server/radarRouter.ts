@@ -248,6 +248,11 @@ radarRouter.post('/create', async (req, res) => {
       nextCheckAt: nowIso, // Immediate check
       checkCount: 0,
       failureCount: 0,
+      successCount: 0,
+      smartIntervalEnabled: req.body.smartIntervalEnabled !== false,
+      effectiveIntervalMs: 25000,
+      smartIntervalReason: 'Smart Interval Active · Initializing calibration...',
+      specificSuccessRate: 100,
       lastStatusText: cleanMode === 'ROUTE' 
         ? `Monitoring all ${monitoredTrains.length || 'corridor'} trains on ${cleanFrom} → ${cleanTo}`
         : `Monitoring ${cleanTrainNo} (${cleanClass} · ${cleanQuota})`,
@@ -290,6 +295,23 @@ radarRouter.post('/pause-all', (req, res) => {
   } catch (err: any) {
     console.error('[RadarAPI] Failed to pause all radars:', err);
     res.status(500).json({ error: 'Failed to pause all radars', details: err?.message });
+  }
+});
+
+/**
+ * POST /api/radar/smart-interval/all
+ * Toggle AI-driven Smart Interval across all radars for client
+ */
+radarRouter.post('/smart-interval/all', (req, res) => {
+  try {
+    const { enabled, clientId } = req.body || {};
+    const smartEnabled = enabled !== false;
+    const count = RadarStore.setSmartIntervalAll(smartEnabled, clientId);
+    console.log(`[RadarAPI] Set Smart Interval for all radars (${smartEnabled ? 'ENABLED' : 'DISABLED'}): ${count} radars updated`);
+    res.json({ success: true, count, enabled: smartEnabled });
+  } catch (err: any) {
+    console.error('[RadarAPI] Failed to update smart interval globally:', err);
+    res.status(500).json({ error: 'Failed to update smart interval globally', details: err?.message });
   }
 });
 
@@ -338,6 +360,43 @@ radarRouter.post('/:id/stop', (req, res) => {
     lastStatusText: 'Radar stopped by user'
   });
   console.log(`[RadarAPI] Stopped monitoring radar ${req.params.id}`);
+  res.json({ success: true, radar: updated });
+});
+
+/**
+ * POST /api/radar/:id/smart-interval
+ * Toggle AI-driven Smart Interval adaptive mode for a specific radar job
+ */
+radarRouter.post('/:id/smart-interval', (req, res) => {
+  const radar = RadarStore.getRadarById(req.params.id);
+  if (!radar) return res.status(404).json({ error: 'Radar not found' });
+
+  const { enabled } = req.body || {};
+  const smartEnabled = typeof enabled === 'boolean' ? enabled : !radar.smartIntervalEnabled;
+
+  const totalChecks = radar.checkCount || 0;
+  const successes = typeof radar.successCount === 'number'
+    ? radar.successCount
+    : Math.max(0, totalChecks - (radar.failureCount || 0));
+
+  const smart = RadarScheduler.calculateSmartInterval({
+    ...radar,
+    successCount: successes,
+    smartIntervalEnabled: smartEnabled
+  });
+
+  const nextCheckIso = new Date(Date.now() + smart.intervalMs).toISOString();
+
+  const updated = RadarStore.updateRadar(req.params.id, {
+    smartIntervalEnabled: smartEnabled,
+    successCount: successes,
+    effectiveIntervalMs: smart.intervalMs,
+    smartIntervalReason: smart.reason,
+    specificSuccessRate: smart.successRate,
+    nextCheckAt: nextCheckIso
+  });
+
+  console.log(`[RadarAPI] Toggled Smart Interval for ${req.params.id}: ${smartEnabled ? 'ENABLED' : 'DISABLED'} (${Math.round(smart.intervalMs / 1000)}s)`);
   res.json({ success: true, radar: updated });
 });
 

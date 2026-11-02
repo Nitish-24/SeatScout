@@ -102,31 +102,119 @@ export class RadarScheduler {
   }
 
   /**
-   * Calculate adaptive polling interval based on journey proximity and failure backoff
+   * AI-Driven Adaptive Calculation for a specific radar.
+   * Automatically adjusts polling frequency based on the specific success rate of each radar,
+   * rather than a coarse global adaptive strategy.
    */
-  public static calculateNextIntervalMs(radar: RadarJob, isFailure = false): number {
+  public static calculateSmartInterval(radar: RadarJob, isFailure = false): {
+    intervalMs: number;
+    reason: string;
+    successRate: number;
+  } {
+    const totalChecks = radar.checkCount || 0;
+    const successes = typeof radar.successCount === 'number'
+      ? radar.successCount
+      : Math.max(0, totalChecks - (radar.failureCount || 0));
+    const successRate = totalChecks > 0
+      ? Math.min(100, Math.max(0, Math.round((successes / totalChecks) * 100)))
+      : 100;
+
+    // 1. Failure backoff if active failure occurred
     if (isFailure && radar.failureCount > 0) {
       const exponent = Math.min(radar.failureCount, RADAR_CONFIG.MAX_CONSECUTIVE_FAILURES);
       const backoff = RADAR_CONFIG.BASE_BACKOFF_MS * Math.pow(RADAR_CONFIG.BACKOFF_MULTIPLIER, exponent - 1);
-      return Math.min(backoff, RADAR_CONFIG.MAX_BACKOFF_MS);
+      const intervalMs = Math.min(backoff, RADAR_CONFIG.MAX_BACKOFF_MS);
+      return {
+        intervalMs,
+        reason: `⚠️ Gateway timeout #${radar.failureCount} · Backing off to ${Math.round(intervalMs / 1000)}s to prevent IP block`,
+        successRate
+      };
     }
 
-    if (!radar.journeyDate) return RADAR_CONFIG.POLL_INTERVALS.NORMAL_MS;
+    // 2. Base proximity calculation
+    let baseIntervalMs = RADAR_CONFIG.POLL_INTERVALS.NORMAL_MS; // 45s
+    let proximityLabel = 'Normal (<72h)';
+    if (radar.journeyDate) {
+      const parts = radar.journeyDate.split('-').map(Number);
+      if (parts.length === 3) {
+        const jDate = new Date(parts[0], parts[1] - 1, parts[2]);
+        const now = new Date();
+        const diffHours = (jDate.getTime() - now.getTime()) / (1000 * 60 * 60);
 
-    const parts = radar.journeyDate.split('-').map(Number);
-    const jDate = new Date(parts[0], parts[1] - 1, parts[2]);
-    const now = new Date();
-    const diffHours = (jDate.getTime() - now.getTime()) / (1000 * 60 * 60);
+        if (diffHours <= 6) {
+          baseIntervalMs = RADAR_CONFIG.POLL_INTERVALS.CRITICAL_MS; // 15s
+          proximityLabel = 'Critical (<6h)';
+        } else if (diffHours <= 24) {
+          baseIntervalMs = RADAR_CONFIG.POLL_INTERVALS.URGENT_MS; // 25s
+          proximityLabel = 'Urgent (<24h)';
+        } else if (diffHours <= 72) {
+          baseIntervalMs = RADAR_CONFIG.POLL_INTERVALS.NORMAL_MS; // 45s
+          proximityLabel = 'Normal (<72h)';
+        } else {
+          baseIntervalMs = RADAR_CONFIG.POLL_INTERVALS.RELAXED_MS; // 90s
+          proximityLabel = 'Relaxed (>72h)';
+        }
+      }
+    }
 
-    if (diffHours <= 6) {
-      return RADAR_CONFIG.POLL_INTERVALS.CRITICAL_MS;
-    } else if (diffHours <= 24) {
-      return RADAR_CONFIG.POLL_INTERVALS.URGENT_MS;
-    } else if (diffHours <= 72) {
-      return RADAR_CONFIG.POLL_INTERVALS.NORMAL_MS;
+    // 3. If user has disabled Smart Interval for this radar, use static base interval
+    if (radar.smartIntervalEnabled === false) {
+      return {
+        intervalMs: baseIntervalMs,
+        reason: `Static Mode (Smart Interval disabled) · Fixed ${Math.round(baseIntervalMs / 1000)}s cycle (${proximityLabel})`,
+        successRate
+      };
+    }
+
+    // 4. AI-Driven Adaptive Mode enabled: adjust frequency according to specific radar success rate
+    if (totalChecks < 3) {
+      return {
+        intervalMs: baseIntervalMs,
+        reason: `🌱 Calibrating (${successRate}% initial) · AI profiling train response baseline (${Math.round(baseIntervalMs / 1000)}s)`,
+        successRate
+      };
+    }
+
+    if (successRate >= 95) {
+      // High Reliability: Upstream PRS responses are crisp with zero drops.
+      // Accelerate check rate by 30% (multiplier 0.70) down to min floor of 10s
+      const boostedMs = Math.max(10 * 1000, Math.round(baseIntervalMs * 0.70));
+      return {
+        intervalMs: boostedMs,
+        reason: `⚡ AI Boost: ${Math.round(boostedMs / 1000)}s (${successRate}% success rate) · High gateway reliability detected, frequency accelerated`,
+        successRate
+      };
+    } else if (successRate >= 80) {
+      // Good health: standard polling
+      return {
+        intervalMs: baseIntervalMs,
+        reason: `⚖️ AI Balanced: ${Math.round(baseIntervalMs / 1000)}s (${successRate}% success rate) · Steady gateway responses, optimal cadence maintained`,
+        successRate
+      };
+    } else if (successRate >= 60) {
+      // Moderate friction on this train/corridor: back off by 40% (multiplier 1.40) to preserve rate limits
+      const backedOffMs = Math.min(RADAR_CONFIG.MAX_BACKOFF_MS, Math.round(baseIntervalMs * 1.40));
+      return {
+        intervalMs: backedOffMs,
+        reason: `🛡️ AI Protected: ${Math.round(backedOffMs / 1000)}s (${successRate}% success rate) · Upstream friction detected, throttled to prevent IP lock`,
+        successRate
+      };
     } else {
-      return RADAR_CONFIG.POLL_INTERVALS.RELAXED_MS;
+      // Low reliability or repeated corridor timeouts: back off heavily (multiplier 2.0)
+      const heavyBackoffMs = Math.min(RADAR_CONFIG.MAX_BACKOFF_MS, Math.round(baseIntervalMs * 2.0));
+      return {
+        intervalMs: heavyBackoffMs,
+        reason: `⚠️ AI Backoff: ${Math.round(heavyBackoffMs / 1000)}s (${successRate}% success rate) · Low PRS gateway reliability, polling spaced out to avoid quota exhaustion`,
+        successRate
+      };
     }
+  }
+
+  /**
+   * Calculate adaptive polling interval in ms (convenience wrapper around calculateSmartInterval)
+   */
+  public static calculateNextIntervalMs(radar: RadarJob, isFailure = false): number {
+    return this.calculateSmartInterval(radar, isFailure).intervalMs;
   }
 
   /**
@@ -162,16 +250,20 @@ export class RadarScheduler {
     if (!queryResult) {
       // Temporary upstream failure
       const failureCount = radar.failureCount + 1;
-      const intervalMs = this.calculateNextIntervalMs({ ...radar, failureCount }, true);
-      const nextCheckIso = new Date(Date.now() + intervalMs).toISOString();
+      const checkCount = radar.checkCount + 1;
+      const smart = this.calculateSmartInterval({ ...radar, failureCount, checkCount }, true);
+      const nextCheckIso = new Date(Date.now() + smart.intervalMs).toISOString();
 
       RadarStore.updateRadar(radar.id, {
         failureCount,
         lastError: 'Upstream PRS connection timed out or unavailable',
         lastCheckedAt: nowIso,
         nextCheckAt: nextCheckIso,
-        checkCount: radar.checkCount + 1,
-        lastStatusText: `Gateway retry #${failureCount} scheduled in ${Math.round(intervalMs / 1000)}s`
+        checkCount,
+        effectiveIntervalMs: smart.intervalMs,
+        smartIntervalReason: smart.reason,
+        specificSuccessRate: smart.successRate,
+        lastStatusText: `Gateway retry #${failureCount} scheduled in ${Math.round(smart.intervalMs / 1000)}s`
       });
       return;
     }
@@ -199,7 +291,18 @@ export class RadarScheduler {
       }
     ];
 
-    const nextIntervalMs = this.calculateNextIntervalMs({ ...radar, failureCount: 0 });
+    const checkCount = radar.checkCount + 1;
+    const baseSuccess = typeof radar.successCount === 'number'
+      ? radar.successCount
+      : Math.max(0, radar.checkCount - (radar.failureCount || 0));
+    const successCount = baseSuccess + 1;
+    const smart = this.calculateSmartInterval({
+      ...radar,
+      checkCount,
+      successCount,
+      failureCount: 0
+    }, false);
+    const nextIntervalMs = smart.intervalMs;
     const nextCheckIso = new Date(Date.now() + nextIntervalMs).toISOString();
 
     // Check if seats became unavailable after previously being found
@@ -208,8 +311,12 @@ export class RadarScheduler {
         status: 'ACTIVE',
         lastCheckedAt: nowIso,
         nextCheckAt: nextCheckIso,
-        checkCount: radar.checkCount + 1,
+        checkCount,
+        successCount,
         failureCount: 0,
+        effectiveIntervalMs: smart.intervalMs,
+        smartIntervalReason: smart.reason,
+        specificSuccessRate: smart.successRate,
         lastStatusText: `Monitoring · ${result.statusText} (waiting for next cancellation or current booking release)`,
         monitoredTrains: updatedMonitored,
         foundSeatInfo: undefined,
@@ -250,8 +357,12 @@ export class RadarScheduler {
         status: 'SEAT_FOUND',
         lastCheckedAt: nowIso,
         nextCheckAt: nextCheckIso,
-        checkCount: radar.checkCount + 1,
+        checkCount,
+        successCount,
         failureCount: 0,
+        effectiveIntervalMs: smart.intervalMs,
+        smartIntervalReason: smart.reason,
+        specificSuccessRate: smart.successRate,
         lastStatusText: `🚨 ${result.statusText} detected!`,
         monitoredTrains: updatedMonitored,
         foundSeatInfo: foundInfo,
@@ -328,8 +439,12 @@ export class RadarScheduler {
       RadarStore.updateRadar(radar.id, {
         lastCheckedAt: nowIso,
         nextCheckAt: nextCheckIso,
-        checkCount: radar.checkCount + 1,
+        checkCount,
+        successCount,
         failureCount: 0,
+        effectiveIntervalMs: smart.intervalMs,
+        smartIntervalReason: smart.reason,
+        specificSuccessRate: smart.successRate,
         lastStatusText: result.statusText,
         monitoredTrains: updatedMonitored,
         lastNotifiedState: {
@@ -383,11 +498,15 @@ export class RadarScheduler {
     // Combine with already stored trains if any
     let trainsToMonitor = corridorTrains.length > 0 ? corridorTrains : radar.monitoredTrains;
     if (!trainsToMonitor || trainsToMonitor.length === 0) {
-      const nextIntervalMs = this.calculateNextIntervalMs(radar);
+      const checkCount = radar.checkCount + 1;
+      const smart = this.calculateSmartInterval({ ...radar, checkCount });
       RadarStore.updateRadar(radar.id, {
         lastCheckedAt: nowIso,
-        nextCheckAt: new Date(Date.now() + nextIntervalMs).toISOString(),
-        checkCount: radar.checkCount + 1,
+        nextCheckAt: new Date(Date.now() + smart.intervalMs).toISOString(),
+        checkCount,
+        effectiveIntervalMs: smart.intervalMs,
+        smartIntervalReason: smart.reason,
+        specificSuccessRate: smart.successRate,
         lastStatusText: 'Waiting for trains on this route...'
       });
       return;
@@ -512,10 +631,19 @@ export class RadarScheduler {
     const wasAvailable = radar.lastNotifiedState?.isAvailable || false;
     const isNowAvailable = availableTrainsList.length > 0;
 
-    const nextIntervalMs = this.calculateNextIntervalMs({
+    const checkCount = radar.checkCount + 1;
+    const failureCount = hasAnyFailure ? radar.failureCount + 1 : 0;
+    const baseSuccess = typeof radar.successCount === 'number'
+      ? radar.successCount
+      : Math.max(0, radar.checkCount - (radar.failureCount || 0));
+    const successCount = hasAnyFailure ? baseSuccess : baseSuccess + 1;
+    const smart = this.calculateSmartInterval({
       ...radar,
-      failureCount: hasAnyFailure ? radar.failureCount + 1 : 0
-    });
+      checkCount,
+      successCount,
+      failureCount
+    }, hasAnyFailure);
+    const nextIntervalMs = smart.intervalMs;
     const nextCheckIso = new Date(Date.now() + nextIntervalMs).toISOString();
 
     // If seats were booked / disappeared on route:
@@ -524,8 +652,12 @@ export class RadarScheduler {
         status: 'ACTIVE',
         lastCheckedAt: nowIso,
         nextCheckAt: nextCheckIso,
-        checkCount: radar.checkCount + 1,
-        failureCount: hasAnyFailure ? radar.failureCount + 1 : 0,
+        checkCount,
+        successCount,
+        failureCount,
+        effectiveIntervalMs: smart.intervalMs,
+        smartIntervalReason: smart.reason,
+        specificSuccessRate: smart.successRate,
         lastStatusText: `All ${updatedMonitoredList.length} corridor trains actively monitored · Waiting for current-booking seats`,
         monitoredTrains: updatedMonitoredList,
         foundSeatInfo: undefined,
@@ -565,8 +697,12 @@ export class RadarScheduler {
         status: 'SEAT_FOUND',
         lastCheckedAt: nowIso,
         nextCheckAt: nextCheckIso,
-        checkCount: radar.checkCount + 1,
+        checkCount,
+        successCount,
         failureCount: 0,
+        effectiveIntervalMs: smart.intervalMs,
+        smartIntervalReason: smart.reason,
+        specificSuccessRate: smart.successRate,
         lastStatusText: `🚨 ${availableTrainsList.length} train(s) have seats available!`,
         monitoredTrains: updatedMonitoredList,
         foundSeatInfo: foundInfo,
@@ -655,8 +791,12 @@ export class RadarScheduler {
       RadarStore.updateRadar(radar.id, {
         lastCheckedAt: nowIso,
         nextCheckAt: nextCheckIso,
-        checkCount: radar.checkCount + 1,
-        failureCount: hasAnyFailure ? radar.failureCount + 1 : 0,
+        checkCount,
+        successCount,
+        failureCount,
+        effectiveIntervalMs: smart.intervalMs,
+        smartIntervalReason: smart.reason,
+        specificSuccessRate: smart.successRate,
         lastStatusText: isNowAvailable 
           ? `${availableTrainsList.length} train(s) available (already alerted)` 
           : `All ${updatedMonitoredList.length} trains monitored · No current-booking seats yet`,
