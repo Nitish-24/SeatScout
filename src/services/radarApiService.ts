@@ -126,4 +126,21 @@ export class RadarApiService {
     if (!res.ok) throw new Error('Failed to fetch radar trains');
     return await res.json();
   }
+
+  public static async getMetrics(timeframe = '24h'): Promise<import('../types').RadarMetricsResponse> {
+    const res = await fetch(`/api/radar/metrics?timeframe=${encodeURIComponent(timeframe)}`);
+    if (!res.ok) throw new Error('Failed to fetch radar metrics');
+    return await res.json();
+  }
+
+  public static async pingTest(): Promise<{ success: boolean; latencyMs: number; message: string }> {
+    const res = await fetch('/api/radar/ping-test', { method: 'POST' });
+    if (!res.ok) throw new Error('Diagnostic ping failed');
+    return await res.json();
+  }
+
+  public static async clearMetrics(): Promise<void> {
+    const res = await fetch('/api/radar/metrics/clear', { method: 'POST' });
+    if (!res.ok) throw new Error('Failed to reset metrics');
+  }
 }

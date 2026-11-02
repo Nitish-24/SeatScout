@@ -5,6 +5,7 @@ import { RadarScheduler } from './radarScheduler.js';
 import { RadarJob, RadarMode } from './radarTypes.js';
 import { fetchRealIrctcTrains } from './realIrctcService.js';
 import { getStationByCodeSync } from './stationService.js';
+import { RadarMetricsStore } from './radarMetricsStore.js';
 
 export const radarRouter = express.Router();
 
@@ -424,4 +425,80 @@ radarRouter.post('/delete-all', (req, res) => {
 radarRouter.delete('/:id', (req, res) => {
   const deleted = RadarStore.deleteRadar(req.params.id);
   res.json({ success: deleted });
+});
+
+/**
+ * GET /api/radar/metrics
+ * Telemetry endpoint for radar ping success rates, latency, and IRCTC health over time
+ */
+radarRouter.get('/metrics', (req, res) => {
+  try {
+    const timeframe = (req.query.timeframe as string) || '24h';
+    const data = RadarMetricsStore.getMetrics(timeframe);
+    res.json(data);
+  } catch (err: any) {
+    console.error('[RadarAPI] Failed to retrieve metrics:', err);
+    res.status(500).json({ error: 'Failed to retrieve radar metrics', details: err?.message });
+  }
+});
+
+/**
+ * POST /api/radar/ping-test
+ * Trigger an instant diagnostic ping to IRCTC gateway to measure latency & availability
+ */
+radarRouter.post('/ping-test', async (req, res) => {
+  const startTime = Date.now();
+  try {
+    const testTrainNo = '12006';
+    const testDate = new Date().toISOString().split('T')[0];
+    
+    // Quick probe to IRCTC route service
+    const probe = await fetchRealIrctcTrains('NDLS', 'CDG', testDate, 'GN', false);
+    const latencyMs = Date.now() - startTime;
+    const isSuccess = Array.isArray(probe) && probe.length > 0;
+
+    const recorded = RadarMetricsStore.recordPing({
+      latencyMs,
+      success: isSuccess,
+      statusCode: isSuccess ? 200 : 504,
+      target: 'IRCTC_GATEWAY',
+      label: 'Manual Diagnostic Health Ping'
+    });
+
+    res.json({
+      success: isSuccess,
+      latencyMs,
+      statusCode: isSuccess ? 200 : 504,
+      message: isSuccess
+        ? `IRCTC PRS gateway responded in ${latencyMs}ms (Optimal)`
+        : `Upstream gateway delayed or timed out (${latencyMs}ms)`,
+      ping: recorded
+    });
+  } catch (err: any) {
+    const latencyMs = Date.now() - startTime;
+    const recorded = RadarMetricsStore.recordPing({
+      latencyMs,
+      success: false,
+      statusCode: 502,
+      target: 'IRCTC_GATEWAY',
+      label: 'Manual Diagnostic Health Ping',
+      error: err?.message || String(err)
+    });
+
+    res.json({
+      success: false,
+      latencyMs,
+      statusCode: 502,
+      message: `Probe failed: ${err?.message || 'IRCTC Gateway Unreachable'}`,
+      ping: recorded
+    });
+  }
+});
+
+/**
+ * POST /api/radar/metrics/clear
+ */
+radarRouter.post('/metrics/clear', (req, res) => {
+  RadarMetricsStore.clearMetrics();
+  res.json({ success: true, message: 'Metrics history reset' });
 });

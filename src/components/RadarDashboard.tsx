@@ -22,7 +22,8 @@ import {
   Search,
   ArrowRight,
   Smartphone,
-  Check
+  Check,
+  Activity
 } from 'lucide-react';
 import { ServerRadarJob, MonitoredTrainStatus } from '../types';
 import { RadarApiService } from '../services/radarApiService';
@@ -30,6 +31,7 @@ import { PushNotificationService } from '../services/pushNotification';
 import { POPULAR_STATIONS, CLASS_LABELS, QUOTA_DETAILS } from '../data/trainData';
 import { playSeatAlertSound, sendDesktopNotification, isInIframe } from '../utils/audioAlert';
 import { getCachedStation } from '../services/stationService';
+import { RadarMetricsChart } from './RadarMetricsChart';
 
 export const getStationDisplayName = (code: string, explicitName?: string): string => {
   if (!code) return explicitName || '';
@@ -71,7 +73,8 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
   onPauseAll,
   onOpenAlertModal
 }) => {
-  const [activeTab, setActiveTab] = useState<'ACTIVE' | 'HISTORY'>('ACTIVE');
+  const [activeTab, setActiveTab] = useState<'ACTIVE' | 'HISTORY' | 'TELEMETRY'>('ACTIVE');
+  const [showTelemetryInline, setShowTelemetryInline] = useState<boolean>(false);
   const [viewTrainsModalRadar, setViewTrainsModalRadar] = useState<ServerRadarJob | null>(null);
   const [isScanningId, setIsScanningId] = useState<string | null>(null);
   const [isPausingAll, setIsPausingAll] = useState(false);
@@ -198,7 +201,7 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
     (r) => r.status === 'ACTIVE' || r.status === 'SEAT_FOUND'
   );
 
-  const currentTabRadars = activeTab === 'ACTIVE' ? activeRadars : historyRadars;
+  const currentTabRadars = activeTab === 'ACTIVE' ? activeRadars : activeTab === 'HISTORY' ? historyRadars : [];
   const currentTabSelectedIds = currentTabRadars.map((r) => r.id).filter((id) => selectedIds.includes(id));
   const isAllSelected = currentTabRadars.length > 0 && currentTabSelectedIds.length === currentTabRadars.length;
   const hasSomeSelected = currentTabSelectedIds.length > 0;
@@ -447,6 +450,24 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
             {historyRadars.length}
           </span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('TELEMETRY')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 cursor-pointer ${
+            activeTab === 'TELEMETRY'
+              ? 'bg-blue-600 text-white shadow-md'
+              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+          }`}
+          title="Telemetry line chart visualizing ping success rate, roundtrip latency, and IRCTC downtime periods"
+        >
+          <Activity className="w-3.5 h-3.5 text-sky-400" />
+          <span>GATEWAY TELEMETRY & LATENCY</span>
+          <span className="flex h-2 w-2 relative">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+            <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+          </span>
+        </button>
       </div>
 
       {/* Bulk Management Toolbar (Select Multiple & Delete All) */}
@@ -557,6 +578,48 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
       {/* ACTIVE RADARS TAB CONTENT */}
       {activeTab === 'ACTIVE' && (
         <div className="space-y-4">
+          {/* Quick Toggle for Line Chart Telemetry Preview inside Active Tab */}
+          <div className="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-md">
+            <div className="flex items-center space-x-3">
+              <div className="p-2 rounded-xl bg-sky-500/10 text-sky-400 shrink-0">
+                <Activity className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-xs font-bold text-white flex items-center space-x-2">
+                  <span>IRCTC PRS Ping & Latency Telemetry</span>
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  Track network latency spikes and detect upstream IRCTC downtime periods in real-time.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center space-x-2 w-full sm:w-auto justify-end">
+              <button
+                type="button"
+                onClick={() => setShowTelemetryInline(!showTelemetryInline)}
+                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-200 font-bold text-xs flex items-center space-x-1.5 transition-all cursor-pointer border border-slate-700/80"
+              >
+                <span>{showTelemetryInline ? 'Hide Telemetry Chart' : 'Show Telemetry Chart'}</span>
+                {showTelemetryInline ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('TELEMETRY')}
+                className="px-3 py-1.5 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 font-bold text-xs flex items-center space-x-1 transition-all cursor-pointer border border-blue-500/30"
+              >
+                <span>Full Telemetry Tab ↗</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Inline Telemetry Line Chart */}
+          {showTelemetryInline && (
+            <RadarMetricsChart activeRadarsCount={activeRadars.length} />
+          )}
+
           {activeRadars.length === 0 ? (
             <div className="text-center py-16 bg-slate-900/60 border border-slate-800 rounded-3xl p-8 space-y-4">
               <div className="w-12 h-12 rounded-2xl bg-slate-800 flex items-center justify-center mx-auto text-slate-500">
@@ -680,6 +743,13 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
               );
             })
           )}
+        </div>
+      )}
+
+      {/* GATEWAY TELEMETRY TAB CONTENT */}
+      {activeTab === 'TELEMETRY' && (
+        <div className="space-y-4 animate-in fade-in duration-150">
+          <RadarMetricsChart activeRadarsCount={activeRadars.length} />
         </div>
       )}
 

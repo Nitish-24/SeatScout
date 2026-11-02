@@ -13,6 +13,7 @@ import {
   fetchRealIrctcAvailabilityForTrain, 
   fetchRealIrctcTrains 
 } from './realIrctcService.js';
+import { RadarMetricsStore } from './radarMetricsStore.js';
 
 interface ParsedSeatResult {
   isAvailable: boolean;
@@ -349,6 +350,7 @@ export class RadarScheduler {
 
     // 1. Fetch live corridor trains with real-time CRIS PRS availability cache in ONE shot
     let corridorTrains: any[] = [];
+    const routeStartTime = Date.now();
     try {
       corridorTrains = await fetchRealIrctcTrains(
         radar.fromCode,
@@ -357,8 +359,25 @@ export class RadarScheduler {
         radar.quota,
         true
       );
-    } catch (err) {
+      RadarMetricsStore.recordPing({
+        latencyMs: Date.now() - routeStartTime,
+        success: corridorTrains.length > 0,
+        statusCode: corridorTrains.length > 0 ? 200 : 504,
+        target: 'IRCTC_GATEWAY',
+        radarId: radar.id,
+        label: `Route ${radar.fromCode} -> ${radar.toCode} (${corridorTrains.length} trains)`
+      });
+    } catch (err: any) {
       console.warn(`[RadarScheduler] Error fetching corridor trains for ${radar.fromCode}->${radar.toCode}:`, err);
+      RadarMetricsStore.recordPing({
+        latencyMs: Date.now() - routeStartTime,
+        success: false,
+        statusCode: 502,
+        target: 'IRCTC_GATEWAY',
+        radarId: radar.id,
+        label: `Route ${radar.fromCode} -> ${radar.toCode}`,
+        error: String(err?.message || err)
+      });
     }
 
     // Combine with already stored trains if any
@@ -683,6 +702,7 @@ export class RadarScheduler {
 
     // 3. Initiate single upstream request with corridor cache fallback
     const promise = (async () => {
+      const trainQueryStartTime = Date.now();
       try {
         let raw = await fetchRealIrctcAvailabilityForTrain(
           trainNumber,
@@ -717,7 +737,17 @@ export class RadarScheduler {
           } catch {}
         }
 
+        const latencyMs = Date.now() - trainQueryStartTime;
+
         if (!raw || !Array.isArray(raw) || raw.length === 0) {
+          RadarMetricsStore.recordPing({
+            latencyMs,
+            success: false,
+            statusCode: 504,
+            target: 'IRCTC_GATEWAY',
+            label: `Train ${trainNumber} (${fromCode}->${toCode})`,
+            error: 'Empty response or timeout from PRS upstream'
+          });
           return null;
         }
 
@@ -725,11 +755,28 @@ export class RadarScheduler {
         const match = raw.find((d: any) => d.dateStr === journeyDate) || raw[0];
         const parsed = this.parseSeatStatus(match);
 
+        RadarMetricsStore.recordPing({
+          latencyMs,
+          success: true,
+          statusCode: 200,
+          target: 'IRCTC_GATEWAY',
+          label: `Train ${trainNumber} (${fromCode}->${toCode}) - ${parsed.statusText}`
+        });
+
         const entry = { result: parsed, raw };
         this.sharedCache.set(cacheKey, { timestamp: Date.now(), result: parsed, raw });
         return entry;
-      } catch (err) {
+      } catch (err: any) {
+        const latencyMs = Date.now() - trainQueryStartTime;
         console.warn(`[RadarScheduler] Upstream query error for ${trainNumber}:`, err);
+        RadarMetricsStore.recordPing({
+          latencyMs,
+          success: false,
+          statusCode: 502,
+          target: 'IRCTC_GATEWAY',
+          label: `Train ${trainNumber} (${fromCode}->${toCode})`,
+          error: String(err?.message || err)
+        });
         return null;
       } finally {
         this.inFlightQueries.delete(cacheKey);

@@ -213,3 +213,38 @@ export interface ServerRadarJob {
   };
 }
 
+export interface MetricChartPoint {
+  timestamp: number;
+  timeLabel: string;
+  fullDate: string;
+  latencyMs: number;
+  successRate: number; // 0 - 100%
+  successCount: number;
+  failureCount: number;
+  totalPings: number;
+  isBottleneck: boolean;
+  isDowntime: boolean;
+  status: 'OPTIMAL' | 'DEGRADED' | 'DOWNTIME';
+}
+
+export interface RadarMetricsSummary {
+  totalPings: number;
+  successRate: number;
+  averageLatencyMs: number;
+  minLatencyMs: number;
+  maxLatencyMs: number;
+  p95LatencyMs: number;
+  currentLatencyMs: number;
+  bottleneckDetected: boolean;
+  downtimeDetected: boolean;
+  systemStatus: 'OPTIMAL' | 'DEGRADED' | 'DOWNTIME';
+  statusMessage: string;
+  lastCheckedAt: string | null;
+}
+
+export interface RadarMetricsResponse {
+  timeframe: string;
+  points: MetricChartPoint[];
+  summary: RadarMetricsSummary;
+}
+
