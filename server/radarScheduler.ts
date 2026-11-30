@@ -217,6 +217,11 @@ export class RadarScheduler {
     return this.calculateSmartInterval(radar, isFailure).intervalMs;
   }
 
+  private static recordCheckTimestamp(existing: string[] | undefined, nowIso: string): string[] {
+    const prev = Array.isArray(existing) ? existing : [];
+    return [nowIso, ...prev].slice(0, 3);
+  }
+
   /**
    * Core execution for a single Radar job
    */
@@ -258,6 +263,7 @@ export class RadarScheduler {
         failureCount,
         lastError: 'Upstream PRS connection timed out or unavailable',
         lastCheckedAt: nowIso,
+        recentCheckTimes: this.recordCheckTimestamp(radar.recentCheckTimes, nowIso),
         nextCheckAt: nextCheckIso,
         checkCount,
         effectiveIntervalMs: smart.intervalMs,
@@ -310,6 +316,7 @@ export class RadarScheduler {
       RadarStore.updateRadar(radar.id, {
         status: 'ACTIVE',
         lastCheckedAt: nowIso,
+        recentCheckTimes: this.recordCheckTimestamp(radar.recentCheckTimes, nowIso),
         nextCheckAt: nextCheckIso,
         checkCount,
         successCount,
@@ -356,6 +363,7 @@ export class RadarScheduler {
       RadarStore.updateRadar(radar.id, {
         status: 'SEAT_FOUND',
         lastCheckedAt: nowIso,
+        recentCheckTimes: this.recordCheckTimestamp(radar.recentCheckTimes, nowIso),
         nextCheckAt: nextCheckIso,
         checkCount,
         successCount,
@@ -438,6 +446,7 @@ export class RadarScheduler {
       // Normal monitoring tick (seats unavailable or unchanged)
       RadarStore.updateRadar(radar.id, {
         lastCheckedAt: nowIso,
+        recentCheckTimes: this.recordCheckTimestamp(radar.recentCheckTimes, nowIso),
         nextCheckAt: nextCheckIso,
         checkCount,
         successCount,
@@ -502,6 +511,7 @@ export class RadarScheduler {
       const smart = this.calculateSmartInterval({ ...radar, checkCount });
       RadarStore.updateRadar(radar.id, {
         lastCheckedAt: nowIso,
+        recentCheckTimes: this.recordCheckTimestamp(radar.recentCheckTimes, nowIso),
         nextCheckAt: new Date(Date.now() + smart.intervalMs).toISOString(),
         checkCount,
         effectiveIntervalMs: smart.intervalMs,
@@ -651,6 +661,7 @@ export class RadarScheduler {
       RadarStore.updateRadar(radar.id, {
         status: 'ACTIVE',
         lastCheckedAt: nowIso,
+        recentCheckTimes: this.recordCheckTimestamp(radar.recentCheckTimes, nowIso),
         nextCheckAt: nextCheckIso,
         checkCount,
         successCount,
@@ -696,6 +707,7 @@ export class RadarScheduler {
       RadarStore.updateRadar(radar.id, {
         status: 'SEAT_FOUND',
         lastCheckedAt: nowIso,
+        recentCheckTimes: this.recordCheckTimestamp(radar.recentCheckTimes, nowIso),
         nextCheckAt: nextCheckIso,
         checkCount,
         successCount,
@@ -790,6 +802,7 @@ export class RadarScheduler {
       // Normal monitoring tick for route
       RadarStore.updateRadar(radar.id, {
         lastCheckedAt: nowIso,
+        recentCheckTimes: this.recordCheckTimestamp(radar.recentCheckTimes, nowIso),
         nextCheckAt: nextCheckIso,
         checkCount,
         successCount,

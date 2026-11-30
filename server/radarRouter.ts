@@ -6,6 +6,8 @@ import { RadarJob, RadarMode } from './radarTypes.js';
 import { fetchRealIrctcTrains } from './realIrctcService.js';
 import { getStationByCodeSync } from './stationService.js';
 import { RadarMetricsStore } from './radarMetricsStore.js';
+import { MetaWhatsappService } from './metaWhatsappService.js';
+import { phoneStore } from './phoneNotificationService.js';
 
 export const radarRouter = express.Router();
 
@@ -560,4 +562,131 @@ radarRouter.post('/ping-test', async (req, res) => {
 radarRouter.post('/metrics/clear', (req, res) => {
   RadarMetricsStore.clearMetrics();
   res.json({ success: true, message: 'Metrics history reset' });
+});
+
+/**
+ * GET /api/radar/whatsapp-status
+ * Check whether Meta WhatsApp Cloud API integration is configured
+ */
+radarRouter.get('/whatsapp-status', (_req, res) => {
+  const metaStatus = MetaWhatsappService.getIntegrationStatus();
+  res.json({
+    ...metaStatus,
+    verifiedPhonesCount: phoneStore.getAllVerifiedPhones().length
+  });
+});
+
+/**
+ * POST /api/radar/:id/share/whatsapp
+ * Build and share current train availability link via configured Meta WhatsApp integration
+ */
+radarRouter.post('/:id/share/whatsapp', async (req, res) => {
+  try {
+    const radar = RadarStore.getRadarById(req.params.id);
+    if (!radar) {
+      return res.status(404).json({ success: false, error: 'Radar job not found' });
+    }
+
+    const { phone, availabilityUrl, customNote } = req.body || {};
+    const liveLink = (typeof availabilityUrl === 'string' && availabilityUrl.trim())
+      ? availabilityUrl.trim()
+      : 'https://www.irctc.co.in/nget/train-search';
+
+    const fromLabel = radar.fromName && radar.fromName !== radar.fromCode
+      ? `${radar.fromName} (${radar.fromCode})`
+      : radar.fromCode;
+    const toLabel = radar.toName && radar.toName !== radar.toCode
+      ? `${radar.toName} (${radar.toCode})`
+      : radar.toCode;
+
+    // Build real-time availability summary from current radar state
+    let availabilitySummary = radar.lastStatusText || 'Monitoring live availability';
+    if (radar.foundSeatInfo) {
+      const allAvail = radar.foundSeatInfo.allAvailableTrains || [];
+      if (radar.mode === 'ROUTE' && allAvail.length > 1) {
+        const lines = allAvail
+          .slice(0, 4)
+          .map((t) => `• ${t.trainNumber} ${t.trainName}: ${t.statusText} (${t.seatsCount} seats)`);
+        availabilitySummary = `🚨 ${allAvail.length} trains have seats available:\n${lines.join('\n')}${allAvail.length > 4 ? `\n+${allAvail.length - 4} more` : ''}`;
+      } else {
+        availabilitySummary = `🚨 ${radar.foundSeatInfo.availabilityCode} (${radar.foundSeatInfo.availableBerths} berths available)`;
+      }
+    } else if (radar.monitoredTrains && radar.monitoredTrains.length > 0) {
+      const availTrains = radar.monitoredTrains.filter(
+        (t) => t.lastStatus === 'AVAILABLE' || t.lastStatus === 'CURR_AVBL'
+      );
+      if (availTrains.length > 0) {
+        availabilitySummary = availTrains
+          .slice(0, 3)
+          .map((t) => `🟢 ${t.trainNumber} ${t.trainName}: ${t.statusText || t.lastStatus}`)
+          .join('\n');
+      } else if (radar.mode === 'TRAIN') {
+        availabilitySummary = radar.monitoredTrains[0]?.statusText || availabilitySummary;
+      }
+    }
+
+    const headerTitle = radar.mode === 'ROUTE'
+      ? `🛤️ *Live Route Availability Alert*`
+      : `🚆 *Live Train Availability: ${radar.trainNumber} ${radar.trainName || ''}*`.trim();
+
+    const messageLines = [
+      headerTitle,
+      `📍 Route: ${fromLabel} → ${toLabel}`,
+      `📅 Date: ${radar.journeyDate} | Class: ${radar.travelClass} | Quota: ${radar.quota}`,
+      `📊 Status: ${availabilitySummary}`
+    ];
+
+    if (customNote && typeof customNote === 'string' && customNote.trim()) {
+      messageLines.push(`📝 Note: ${customNote.trim()}`);
+    }
+
+    messageLines.push(
+      `🔗 Live Availability Link: ${liveLink}`,
+      `🎫 Book on IRCTC: https://www.irctc.co.in/nget/train-search`
+    );
+
+    const messageText = messageLines.join('\n');
+    const metaStatus = MetaWhatsappService.getIntegrationStatus();
+
+    // If no recipient phone provided, prepare universal wa.me share URL so user can select any contact/group
+    if (!phone || !String(phone).trim()) {
+      const whatsappDirectUrl = `https://wa.me/?text=${encodeURIComponent(messageText)}`;
+      return res.json({
+        success: true,
+        deliveredViaMetaApi: false,
+        provider: 'WHATSAPP_DIRECT',
+        whatsappDirectUrl,
+        messageText,
+        metaStatus,
+        details: 'WhatsApp share link generated. Open WhatsApp to choose any contact or group.'
+      });
+    }
+
+    const dispatchResult = await MetaWhatsappService.sendAvailabilityShareWhatsapp({
+      toPhone: String(phone).trim(),
+      message: messageText,
+      previewUrl: true
+    });
+
+    if (dispatchResult.deliveredViaMetaApi) {
+      phoneStore.addAlertToHistory(
+        String(phone).trim(),
+        'WHATSAPP',
+        messageText,
+        'delivered'
+      );
+    }
+
+    return res.status(dispatchResult.success ? 200 : 400).json({
+      ...dispatchResult,
+      messageText,
+      metaStatus
+    });
+  } catch (err: any) {
+    console.error('[RadarAPI] Error sharing radar via WhatsApp:', err);
+    return res.status(500).json({
+      success: false,
+      error: err?.message || 'Failed to share train availability via WhatsApp'
+    });
+  }
 });

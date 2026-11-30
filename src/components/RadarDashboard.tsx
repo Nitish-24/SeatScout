@@ -13,8 +13,6 @@ import {
   RotateCcw, 
   Bell, 
   BellRing, 
-  ChevronDown, 
-  ChevronUp, 
   Compass, 
   Train, 
   X,
@@ -23,15 +21,18 @@ import {
   ArrowRight,
   Smartphone,
   Check,
-  Activity
+  Share2,
+  MessageCircle,
+  Copy,
+  Send
 } from 'lucide-react';
 import { ServerRadarJob, MonitoredTrainStatus } from '../types';
 import { RadarApiService } from '../services/radarApiService';
+import { PhoneNotificationClient } from '../services/phoneNotificationClient';
 import { PushNotificationService } from '../services/pushNotification';
 import { POPULAR_STATIONS, CLASS_LABELS, QUOTA_DETAILS } from '../data/trainData';
 import { playSeatAlertSound, sendDesktopNotification, isInIframe } from '../utils/audioAlert';
 import { getCachedStation } from '../services/stationService';
-import { RadarMetricsChart } from './RadarMetricsChart';
 
 export const getStationDisplayName = (code: string, explicitName?: string): string => {
   if (!code) return explicitName || '';
@@ -52,6 +53,7 @@ interface RadarDashboardProps {
   onNavigateToSearch: () => void;
   soundEnabled?: boolean;
   highlightRadarId?: string | null;
+  hasAlertDetailsSaved?: boolean;
   onOpenPhoneModal?: () => void;
   onDeleteRadar?: (id: string) => void;
   onDeleteBatch?: (ids: string[]) => void;
@@ -66,6 +68,7 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
   onNavigateToSearch,
   soundEnabled = true,
   highlightRadarId = null,
+  hasAlertDetailsSaved = false,
   onOpenPhoneModal,
   onDeleteRadar,
   onDeleteBatch,
@@ -73,13 +76,11 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
   onPauseAll,
   onOpenAlertModal
 }) => {
-  const [activeTab, setActiveTab] = useState<'ACTIVE' | 'HISTORY' | 'TELEMETRY'>('ACTIVE');
-  const [showTelemetryInline, setShowTelemetryInline] = useState<boolean>(false);
+  const [activeTab, setActiveTab] = useState<'ACTIVE' | 'HISTORY'>('ACTIVE');
   const [viewTrainsModalRadar, setViewTrainsModalRadar] = useState<ServerRadarJob | null>(null);
+  const [shareModalRadar, setShareModalRadar] = useState<ServerRadarJob | null>(null);
   const [isScanningId, setIsScanningId] = useState<string | null>(null);
   const [isPausingAll, setIsPausingAll] = useState(false);
-  const [togglingSmartId, setTogglingSmartId] = useState<string | null>(null);
-  const [isTogglingSmartAll, setIsTogglingSmartAll] = useState<boolean>(false);
   const [pauseBannerNotice, setPauseBannerNotice] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [confirmModal, setConfirmModal] = useState<{
@@ -90,7 +91,10 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
   const [isDeletingBulk, setIsDeletingBulk] = useState<boolean>(false);
   const [isPushBannerDismissed, setIsPushBannerDismissed] = useState<boolean>(() => {
     try {
-      return sessionStorage.getItem('seatscout_push_banner_dismissed') === 'true';
+      return (
+        localStorage.getItem('seatscout_push_banner_dismissed') === 'true' ||
+        sessionStorage.getItem('seatscout_push_banner_dismissed') === 'true'
+      );
     } catch {
       return false;
     }
@@ -108,13 +112,18 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
     PushNotificationService.getStatus().then(setPushStatus);
   }, []);
 
+  const persistBannerDismissed = () => {
+    setIsPushBannerDismissed(true);
+    try {
+      localStorage.setItem('seatscout_push_banner_dismissed', 'true');
+      sessionStorage.setItem('seatscout_push_banner_dismissed', 'true');
+    } catch {}
+  };
+
   const handleEnablePush = async () => {
     if (isEmbedded) {
       window.open(window.location.href, '_blank');
-      setIsPushBannerDismissed(true);
-      try {
-        sessionStorage.setItem('seatscout_push_banner_dismissed', 'true');
-      } catch {}
+      persistBannerDismissed();
       return;
     }
 
@@ -124,10 +133,7 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
       const status = await PushNotificationService.getStatus();
       setPushStatus(status);
       if (res.success || status.permission === 'granted') {
-        setIsPushBannerDismissed(true);
-        try {
-          sessionStorage.setItem('seatscout_push_banner_dismissed', 'true');
-        } catch {}
+        persistBannerDismissed();
         sendDesktopNotification('✅ Screen Pop-ups Enabled!', {
           body: 'You will now receive top-right display alerts even when working on other tabs or desktop apps.'
         });
@@ -140,10 +146,7 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
   };
 
   const handleDismissPushBanner = () => {
-    setIsPushBannerDismissed(true);
-    try {
-      sessionStorage.setItem('seatscout_push_banner_dismissed', 'true');
-    } catch {}
+    persistBannerDismissed();
   };
 
   // Actions on Radars
@@ -203,7 +206,7 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
     (r) => r.status === 'ACTIVE' || r.status === 'SEAT_FOUND'
   );
 
-  const currentTabRadars = activeTab === 'ACTIVE' ? activeRadars : activeTab === 'HISTORY' ? historyRadars : [];
+  const currentTabRadars = activeTab === 'ACTIVE' ? activeRadars : historyRadars;
   const currentTabSelectedIds = currentTabRadars.map((r) => r.id).filter((id) => selectedIds.includes(id));
   const isAllSelected = currentTabRadars.length > 0 && currentTabSelectedIds.length === currentTabRadars.length;
   const hasSomeSelected = currentTabSelectedIds.length > 0;
@@ -250,49 +253,6 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
     }
   };
 
-  // Smart Interval (AI-Driven Adaptive Mode) helpers & handlers
-  const smartRadarsCount = activeRadars.filter((r) => r.smartIntervalEnabled !== false).length;
-  const allSmartActive = activeRadars.length > 0 && smartRadarsCount === activeRadars.length;
-
-  const handleToggleSmartInterval = async (radar: ServerRadarJob) => {
-    setTogglingSmartId(radar.id);
-    const targetState = radar.smartIntervalEnabled === false;
-    try {
-      await RadarApiService.toggleSmartInterval(radar.id, targetState);
-      setPauseBannerNotice(
-        targetState
-          ? `⚡ Smart Interval enabled for ${radar.trainName || radar.trainNumber || 'Radar'}. AI will adapt frequency based on its specific PRS gateway success rate.`
-          : `⏸️ Smart Interval disabled for ${radar.trainName || radar.trainNumber || 'Radar'}. Reverted to static fixed interval.`
-      );
-      setTimeout(() => setPauseBannerNotice(null), 5000);
-      onRefreshRadars();
-    } catch (err) {
-      console.error('Toggle smart interval error:', err);
-    } finally {
-      setTogglingSmartId(null);
-    }
-  };
-
-  const handleToggleAllSmartInterval = async () => {
-    if (activeRadars.length === 0) return;
-    setIsTogglingSmartAll(true);
-    const targetState = !allSmartActive;
-    try {
-      await RadarApiService.toggleAllSmartInterval(targetState);
-      setPauseBannerNotice(
-        targetState
-          ? `⚡ Smart Interval enabled on all ${activeRadars.length} active radars. Each job will auto-tune frequency according to its individual success rate.`
-          : `⏸️ Smart Interval turned off across all radars. Switched to standard static intervals.`
-      );
-      setTimeout(() => setPauseBannerNotice(null), 5000);
-      onRefreshRadars();
-    } catch (err) {
-      console.error('Failed to toggle smart interval globally:', err);
-    } finally {
-      setIsTogglingSmartAll(false);
-    }
-  };
-
   const handleExecuteDeleteSelected = async () => {
     if (currentTabSelectedIds.length === 0) return;
     setIsDeletingBulk(true);
@@ -331,11 +291,18 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
     }
   };
 
+  const hasSavedDetails =
+    hasAlertDetailsSaved ||
+    Boolean(PhoneNotificationClient.getSavedPhone() || PhoneNotificationClient.getSavedEmail());
+
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-6">
       
-      {/* Push Notification Banner */}
-      {pushStatus.supported && (!pushStatus.subscribed || pushStatus.permission !== 'granted') && !isPushBannerDismissed && (
+      {/* Push Notification Banner (hidden once user has saved alert details or enabled/dismissed push) */}
+      {pushStatus.supported &&
+        (!pushStatus.subscribed || pushStatus.permission !== 'granted') &&
+        !isPushBannerDismissed &&
+        !hasSavedDetails && (
         <div className="bg-gradient-to-r from-blue-900/40 via-slate-900 to-blue-950/40 border border-blue-500/40 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-lg relative">
           <div className="flex items-start space-x-3.5 pr-8 sm:pr-0">
             <div className="p-2.5 rounded-xl bg-blue-500/20 text-blue-400 shrink-0 mt-0.5">
@@ -369,10 +336,7 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
                 href={typeof window !== 'undefined' ? window.location.href : '/'}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={() => {
-                  setIsPushBannerDismissed(true);
-                  try { sessionStorage.setItem('seatscout_push_banner_dismissed', 'true'); } catch {}
-                }}
+                onClick={persistBannerDismissed}
                 className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center justify-center space-x-2 transition-all shadow-md cursor-pointer"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
@@ -420,28 +384,6 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
         </div>
 
         <div className="flex items-center space-x-2 flex-wrap gap-y-2">
-          {activeRadars.length > 0 && (
-            <button
-              type="button"
-              onClick={handleToggleAllSmartInterval}
-              disabled={isTogglingSmartAll}
-              className={`px-3.5 py-1.5 rounded-xl border text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer shadow-sm active:scale-95 disabled:opacity-50 ${
-                allSmartActive
-                  ? 'border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300'
-                  : 'border-slate-700 bg-slate-800 hover:bg-slate-750 text-slate-300'
-              }`}
-              title="Toggle AI-driven Smart Interval adaptive mode for all active radars"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
-              <span>
-                {isTogglingSmartAll
-                  ? 'Updating...'
-                  : allSmartActive
-                  ? `Smart Interval (${smartRadarsCount}/${activeRadars.length} ON)`
-                  : `Enable Smart Interval (${smartRadarsCount}/${activeRadars.length})`}
-              </span>
-            </button>
-          )}
 
           {activelyRunningRadars.length > 0 && (
             <button
@@ -456,6 +398,24 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
             </button>
           )}
 
+          {radars.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const preferred =
+                  radars.find((r) => r.status === 'SEAT_FOUND') ||
+                  activeRadars[0] ||
+                  radars[0];
+                if (preferred) setShareModalRadar(preferred);
+              }}
+              className="px-3.5 py-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 hover:text-emerald-200 text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer shadow-sm active:scale-95"
+              title="Share current train availability link via WhatsApp (Meta WhatsApp integration)"
+            >
+              <Share2 className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Share</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onNavigateToSearch}
@@ -467,27 +427,17 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
         </div>
       </div>
 
-      {/* Notice Banner for Pause or Smart Interval */}
+      {/* Notice Banner for Pause */}
       {pauseBannerNotice && (
-        <div className={`border rounded-2xl p-3.5 text-xs flex items-center justify-between shadow-sm animate-in fade-in duration-200 ${
-          pauseBannerNotice.includes('Smart Interval')
-            ? 'bg-cyan-500/10 border-cyan-500/30 text-cyan-200'
-            : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
-        }`}>
+        <div className="border rounded-2xl p-3.5 text-xs flex items-center justify-between shadow-sm animate-in fade-in duration-200 bg-amber-500/10 border-amber-500/30 text-amber-200">
           <div className="flex items-center space-x-2.5">
-            {pauseBannerNotice.includes('Smart Interval') ? (
-              <Sparkles className="w-4 h-4 text-cyan-400 shrink-0" />
-            ) : (
-              <Pause className="w-4 h-4 text-amber-400 shrink-0" />
-            )}
+            <Pause className="w-4 h-4 text-amber-400 shrink-0" />
             <span>{pauseBannerNotice}</span>
           </div>
           <button
             type="button"
             onClick={() => setPauseBannerNotice(null)}
-            className={`p-1 cursor-pointer ${
-              pauseBannerNotice.includes('Smart Interval') ? 'text-cyan-400 hover:text-cyan-200' : 'text-amber-400 hover:text-amber-200'
-            }`}
+            className="p-1 cursor-pointer text-amber-400 hover:text-amber-200"
             aria-label="Dismiss banner"
           >
             <X className="w-3.5 h-3.5" />
@@ -526,24 +476,6 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
           <span>RADAR HISTORY</span>
           <span className="px-1.5 py-0.5 rounded-full bg-slate-800 text-[10px] font-mono">
             {historyRadars.length}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('TELEMETRY')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 cursor-pointer ${
-            activeTab === 'TELEMETRY'
-              ? 'bg-blue-600 text-white shadow-md'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-          }`}
-          title="Telemetry line chart visualizing ping success rate, roundtrip latency, and IRCTC downtime periods"
-        >
-          <Activity className="w-3.5 h-3.5 text-sky-400" />
-          <span>GATEWAY TELEMETRY & LATENCY</span>
-          <span className="flex h-2 w-2 relative">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
           </span>
         </button>
       </div>
@@ -588,45 +520,22 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
           {/* Right: Actions */}
           <div className="flex items-center space-x-2 flex-wrap gap-y-1">
             {activeTab === 'ACTIVE' && (
-              <>
-                <button
-                  type="button"
-                  onClick={handleToggleAllSmartInterval}
-                  disabled={isTogglingSmartAll || activeRadars.length === 0}
-                  className={`px-3.5 py-1.5 rounded-xl border text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer disabled:opacity-40 shadow-sm active:scale-95 ${
-                    allSmartActive
-                      ? 'border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300'
-                      : 'border-slate-700 bg-slate-800 hover:bg-slate-750 text-slate-300'
-                  }`}
-                  title="Toggle AI adaptive polling frequency mode across all active radars"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>
-                    {isTogglingSmartAll
-                      ? 'Updating...'
-                      : allSmartActive
-                      ? `Smart Interval (${smartRadarsCount}/${activeRadars.length} ON)`
-                      : `Enable Smart Interval (${smartRadarsCount}/${activeRadars.length})`}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleExecutePauseAll}
-                  disabled={isPausingAll || activelyRunningRadars.length === 0}
-                  className="px-3.5 py-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 hover:text-amber-200 text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-sm active:scale-95"
-                  title="Sets all active radar jobs to a 'PAUSED' status on the server to save bandwidth, without deleting the jobs"
-                >
-                  <Pause className="w-3.5 h-3.5 text-amber-400" />
-                  <span>
-                    {isPausingAll
-                      ? 'Pausing All...'
-                      : activelyRunningRadars.length === 0
-                      ? 'All Radars Paused'
-                      : `Pause All (${activelyRunningRadars.length})`}
-                  </span>
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={handleExecutePauseAll}
+                disabled={isPausingAll || activelyRunningRadars.length === 0}
+                className="px-3.5 py-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 hover:text-amber-200 text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-sm active:scale-95"
+                title="Sets all active radar jobs to a 'PAUSED' status on the server to save bandwidth, without deleting the jobs"
+              >
+                <Pause className="w-3.5 h-3.5 text-amber-400" />
+                <span>
+                  {isPausingAll
+                    ? 'Pausing All...'
+                    : activelyRunningRadars.length === 0
+                    ? 'All Radars Paused'
+                    : `Pause All (${activelyRunningRadars.length})`}
+                </span>
+              </button>
             )}
 
             {hasSomeSelected && (
@@ -679,48 +588,6 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
       {/* ACTIVE RADARS TAB CONTENT */}
       {activeTab === 'ACTIVE' && (
         <div className="space-y-4">
-          {/* Quick Toggle for Line Chart Telemetry Preview inside Active Tab */}
-          <div className="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-md">
-            <div className="flex items-center space-x-3">
-              <div className="p-2 rounded-xl bg-sky-500/10 text-sky-400 shrink-0">
-                <Activity className="w-4 h-4" />
-              </div>
-              <div>
-                <h3 className="text-xs font-bold text-white flex items-center space-x-2">
-                  <span>IRCTC PRS Ping & Latency Telemetry</span>
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                </h3>
-                <p className="text-[11px] text-slate-400">
-                  Track network latency spikes and detect upstream IRCTC downtime periods in real-time.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center space-x-2 w-full sm:w-auto justify-end">
-              <button
-                type="button"
-                onClick={() => setShowTelemetryInline(!showTelemetryInline)}
-                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-200 font-bold text-xs flex items-center space-x-1.5 transition-all cursor-pointer border border-slate-700/80"
-              >
-                <span>{showTelemetryInline ? 'Hide Telemetry Chart' : 'Show Telemetry Chart'}</span>
-                {showTelemetryInline ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('TELEMETRY')}
-                className="px-3 py-1.5 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 font-bold text-xs flex items-center space-x-1 transition-all cursor-pointer border border-blue-500/30"
-              >
-                <span>Full Telemetry Tab ↗</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Inline Telemetry Line Chart */}
-          {showTelemetryInline && (
-            <RadarMetricsChart activeRadarsCount={activeRadars.length} />
-          )}
-
           {activeRadars.length === 0 ? (
             <div className="text-center py-16 bg-slate-900/60 border border-slate-800 rounded-3xl p-8 space-y-4">
               <div className="w-12 h-12 rounded-2xl bg-slate-800 flex items-center justify-center mx-auto text-slate-500">
@@ -749,14 +616,13 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
                 isHighlighted={radar.id === highlightRadarId}
                 isScanning={isScanningId === radar.id}
                 isSelected={selectedIds.includes(radar.id)}
-                isTogglingSmartInterval={togglingSmartId === radar.id}
                 onToggleSelect={() => handleToggleSelectOne(radar.id)}
-                onToggleSmartInterval={() => handleToggleSmartInterval(radar)}
                 onViewTrains={() => setViewTrainsModalRadar(radar)}
                 onTogglePause={() => handleTogglePause(radar)}
                 onStop={() => handleStopRadar(radar.id)}
                 onForceScan={() => handleForceScan(radar.id)}
                 onDelete={() => handleDeleteRadar(radar.id)}
+                onShare={() => setShareModalRadar(radar)}
                 onOpenAlertModal={onOpenAlertModal ? () => onOpenAlertModal(radar) : undefined}
               />
             ))
@@ -849,13 +715,6 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
         </div>
       )}
 
-      {/* GATEWAY TELEMETRY TAB CONTENT */}
-      {activeTab === 'TELEMETRY' && (
-        <div className="space-y-4 animate-in fade-in duration-150">
-          <RadarMetricsChart activeRadarsCount={activeRadars.length} />
-        </div>
-      )}
-
       {/* Confirmation Modal for Delete Selected / Delete All */}
       {confirmModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
@@ -930,6 +789,16 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
         />
       )}
 
+      {/* Share via Meta WhatsApp Modal */}
+      {shareModalRadar && (
+        <ShareWhatsappModal
+          radar={shareModalRadar}
+          allRadars={radars}
+          onSelectRadar={(selected) => setShareModalRadar(selected)}
+          onClose={() => setShareModalRadar(null)}
+        />
+      )}
+
     </div>
   );
 };
@@ -939,14 +808,13 @@ interface RadarCardProps {
   isHighlighted?: boolean;
   isScanning?: boolean;
   isSelected?: boolean;
-  isTogglingSmartInterval?: boolean;
   onToggleSelect?: () => void;
-  onToggleSmartInterval?: () => void;
   onViewTrains: () => void;
   onTogglePause: () => void;
   onStop: () => void;
   onForceScan: () => void;
   onDelete: () => void;
+  onShare?: () => void;
   onOpenAlertModal?: () => void;
 }
 
@@ -955,14 +823,13 @@ const RadarCard: React.FC<RadarCardProps> = ({
   isHighlighted,
   isScanning,
   isSelected = false,
-  isTogglingSmartInterval = false,
   onToggleSelect,
-  onToggleSmartInterval,
   onViewTrains,
   onTogglePause,
   onStop,
   onForceScan,
   onDelete,
+  onShare,
   onOpenAlertModal
 }) => {
   const [timeAgo, setTimeAgo] = useState<string>('just now');
@@ -987,21 +854,6 @@ const RadarCard: React.FC<RadarCardProps> = ({
   const isSeatFound = radar.status === 'SEAT_FOUND';
   const isPaused = radar.status === 'PAUSED';
   const isRoute = radar.mode === 'ROUTE';
-  const isSmartOn = radar.smartIntervalEnabled !== false;
-
-  const totalChecks = radar.checkCount || 0;
-  const successes = typeof radar.successCount === 'number'
-    ? radar.successCount
-    : Math.max(0, totalChecks - (radar.failureCount || 0));
-  const calculatedRate = totalChecks > 0
-    ? Math.min(100, Math.max(0, Math.round((successes / totalChecks) * 100)))
-    : 100;
-  const specificRate = typeof radar.specificSuccessRate === 'number'
-    ? radar.specificSuccessRate
-    : calculatedRate;
-  const intervalSec = radar.effectiveIntervalMs
-    ? Math.round(radar.effectiveIntervalMs / 1000)
-    : (isSmartOn ? 25 : 45);
 
   const monitoredCount = radar.monitoredTrains?.length || (isRoute ? 8 : 1);
 
@@ -1162,108 +1014,54 @@ const RadarCard: React.FC<RadarCardProps> = ({
           </div>
         )}
 
-        {/* Smart Interval (AI-Driven Adaptive Mode) Section */}
-        <div className={`rounded-xl border p-3 sm:p-3.5 transition-all ${
-          isSmartOn
-            ? 'bg-gradient-to-r from-cyan-950/20 via-slate-900 to-blue-950/25 border-cyan-500/30 shadow-sm'
-            : 'bg-slate-950/40 border-slate-800 text-slate-400'
-        }`}>
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start sm:items-center space-x-3">
-              <div className={`p-2 rounded-xl shrink-0 mt-0.5 sm:mt-0 ${
-                isSmartOn ? 'bg-cyan-500/20 text-cyan-400 ring-1 ring-cyan-500/30' : 'bg-slate-800 text-slate-500'
-              }`}>
-                <Sparkles className={`w-4 h-4 ${isSmartOn ? 'animate-pulse' : ''}`} />
-              </div>
-
-              <div className="space-y-1">
-                <div className="flex items-center space-x-2 flex-wrap gap-y-1">
-                  <span className="text-xs font-bold text-white flex items-center space-x-1.5">
-                    <span>Smart Interval</span>
-                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold uppercase tracking-wider ${
-                      isSmartOn
-                        ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
-                        : 'bg-slate-800 text-slate-400 border border-slate-700'
-                    }`}>
-                      {isSmartOn ? 'AI Adaptive Active' : 'Static Mode (Off)'}
-                    </span>
-                  </span>
-
-                  {/* Cadence Badge */}
-                  <span className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-bold border ${
-                    isSmartOn
-                      ? 'bg-blue-500/15 text-blue-300 border-blue-500/30'
-                      : 'bg-slate-800 text-slate-400 border-slate-700'
-                  }`}>
-                    Every {intervalSec}s
-                  </span>
-
-                  {/* Specific Radar Health / Success Rate */}
-                  <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
-                    specificRate >= 95
-                      ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                      : specificRate >= 80
-                      ? 'bg-blue-500/10 text-blue-400 border-blue-500/30'
-                      : specificRate >= 60
-                      ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
-                      : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
-                  }`}
-                  title={`${successes} successful checks out of ${totalChecks} total requests for this specific radar`}
-                  >
-                    🎯 {specificRate}% Radar Success
-                  </span>
-                </div>
-
-                {/* AI Adaptive Explanation */}
-                <p className="text-[11px] text-slate-300 leading-relaxed">
-                  {radar.smartIntervalReason || (isSmartOn
-                    ? `AI dynamically adjusts polling cadence from 10s–90s based on this specific radar's ${specificRate}% success rate to avoid gate friction.`
-                    : `Fixed ${intervalSec}s standard polling. Tap toggle to activate AI adaptive optimization.`
-                  )}
-                </p>
-              </div>
-            </div>
-
-            {/* Toggle Button */}
-            {onToggleSmartInterval && (
-              <div className="flex items-center space-x-2 self-end sm:self-center shrink-0">
-                <button
-                  type="button"
-                  onClick={onToggleSmartInterval}
-                  disabled={isTogglingSmartInterval}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer border shadow-sm active:scale-95 disabled:opacity-50 ${
-                    isSmartOn
-                      ? 'bg-cyan-600 hover:bg-cyan-500 border-cyan-400 text-white shadow-cyan-950/40'
-                      : 'bg-slate-800 hover:bg-slate-750 border-slate-700 text-slate-300'
-                  }`}
-                  title={isSmartOn ? 'Disable Smart Interval for this radar' : 'Enable Smart Interval for this radar'}
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>
-                    {isTogglingSmartInterval 
-                      ? 'Updating...' 
-                      : isSmartOn 
-                      ? 'Adaptive: ON' 
-                      : 'Enable Adaptive'}
-                  </span>
-                </button>
-              </div>
-            )}
+        {/* Status Message Line & Last 3 Query Run Times */}
+        <div className="text-xs text-slate-400 font-mono bg-slate-950/40 rounded-xl px-3 py-2 border border-slate-800/80 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="truncate">{radar.lastStatusText || 'Monitoring live train seats...'}</span>
+            <button
+              type="button"
+              onClick={onForceScan}
+              disabled={isScanning}
+              className="text-[11px] text-blue-400 hover:text-blue-300 font-sans font-bold flex items-center space-x-1 cursor-pointer ml-2 shrink-0"
+            >
+              <RefreshCw className={`w-3 h-3 ${isScanning ? 'animate-spin' : ''}`} />
+              <span>Check Now</span>
+            </button>
           </div>
-        </div>
 
-        {/* Status Message Line */}
-        <div className="text-xs text-slate-400 font-mono bg-slate-950/40 rounded-xl px-3 py-2 border border-slate-800/80 flex items-center justify-between">
-          <span className="truncate">{radar.lastStatusText || 'Monitoring live train seats...'}</span>
-          <button
-            type="button"
-            onClick={onForceScan}
-            disabled={isScanning}
-            className="text-[11px] text-blue-400 hover:text-blue-300 font-sans font-bold flex items-center space-x-1 cursor-pointer ml-2 shrink-0"
-          >
-            <RefreshCw className={`w-3 h-3 ${isScanning ? 'animate-spin' : ''}`} />
-            <span>Check Now</span>
-          </button>
+          {(() => {
+            const recentTimes = (
+              radar.recentCheckTimes && radar.recentCheckTimes.length > 0
+                ? radar.recentCheckTimes
+                : radar.lastCheckedAt
+                ? [radar.lastCheckedAt]
+                : []
+            ).slice(0, 3);
+
+            if (recentTimes.length === 0) return null;
+
+            return (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-slate-800/70 font-sans text-[11px] text-slate-400">
+                <span className="text-slate-500 font-medium">Last {recentTimes.length} checks:</span>
+                {recentTimes.map((iso, idx) => (
+                  <span
+                    key={`${iso}-${idx}`}
+                    className={`px-2 py-0.5 rounded-md font-mono text-[10px] border ${
+                      idx === 0
+                        ? 'bg-slate-800/90 border-slate-700 text-slate-200 font-semibold'
+                        : 'bg-slate-900/80 border-slate-800 text-slate-400'
+                    }`}
+                  >
+                    {new Date(iso).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: '2-digit'
+                    })}
+                  </span>
+                ))}
+              </div>
+            );
+          })()}
         </div>
 
         {/* Action Controls Bar */}
@@ -1292,6 +1090,19 @@ const RadarCard: React.FC<RadarCardProps> = ({
                 <span>Open Train</span>
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
+            )}
+
+            {/* Share via WhatsApp */}
+            {onShare && (
+              <button
+                type="button"
+                onClick={onShare}
+                className="px-3.5 py-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 hover:text-emerald-200 font-bold text-xs flex items-center space-x-1.5 transition-all cursor-pointer shadow-sm"
+                title="Share current train availability link via WhatsApp"
+              >
+                <Share2 className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Share</span>
+              </button>
             )}
           </div>
 
@@ -1496,6 +1307,425 @@ const ViewTrainsModal: React.FC<ViewTrainsModalProps> = ({ radar, onClose, onRef
           </p>
         </div>
 
+      </div>
+    </div>
+  );
+};
+
+function buildAvailabilityShareUrl(radar: ServerRadarJob): string {
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const params = new URLSearchParams({
+    screen: 'monitoring',
+    radarId: radar.id,
+    mode: radar.mode,
+    from: radar.fromCode,
+    to: radar.toCode,
+    date: radar.journeyDate,
+    class: radar.travelClass,
+    quota: radar.quota
+  });
+  if (radar.trainNumber) {
+    params.set('train', radar.trainNumber);
+  }
+  return `${origin}/?${params.toString()}`;
+}
+
+function buildAvailabilityPreviewText(
+  radar: ServerRadarJob,
+  availabilityUrl: string,
+  customNote: string
+): string {
+  const fromDisplay = getStationDisplayName(radar.fromCode, radar.fromName);
+  const toDisplay = getStationDisplayName(radar.toCode, radar.toName);
+  const fromLabel = fromDisplay !== radar.fromCode ? `${fromDisplay} (${radar.fromCode})` : radar.fromCode;
+  const toLabel = toDisplay !== radar.toCode ? `${toDisplay} (${radar.toCode})` : radar.toCode;
+
+  let availabilitySummary = radar.lastStatusText || 'Monitoring live availability';
+  if (radar.foundSeatInfo) {
+    const allAvail = radar.foundSeatInfo.allAvailableTrains || [];
+    if (radar.mode === 'ROUTE' && allAvail.length > 1) {
+      const lines = allAvail
+        .slice(0, 4)
+        .map((t) => `• ${t.trainNumber} ${t.trainName}: ${t.statusText} (${t.seatsCount} seats)`);
+      availabilitySummary = `🚨 ${allAvail.length} trains have seats available:\n${lines.join('\n')}${allAvail.length > 4 ? `\n+${allAvail.length - 4} more` : ''}`;
+    } else {
+      availabilitySummary = `🚨 ${radar.foundSeatInfo.availabilityCode} (${radar.foundSeatInfo.availableBerths} berths available)`;
+    }
+  } else if (radar.monitoredTrains && radar.monitoredTrains.length > 0) {
+    const availTrains = radar.monitoredTrains.filter(
+      (t) => t.lastStatus === 'AVAILABLE' || t.lastStatus === 'CURR_AVBL'
+    );
+    if (availTrains.length > 0) {
+      availabilitySummary = availTrains
+        .slice(0, 3)
+        .map((t) => `🟢 ${t.trainNumber} ${t.trainName}: ${t.statusText || t.lastStatus}`)
+        .join('\n');
+    } else if (radar.mode === 'TRAIN') {
+      availabilitySummary = radar.monitoredTrains[0]?.statusText || availabilitySummary;
+    }
+  }
+
+  const headerTitle = radar.mode === 'ROUTE'
+    ? '🛤️ *Live Route Availability Alert*'
+    : `🚆 *Live Train Availability: ${radar.trainNumber} ${radar.trainName || ''}*`.trim();
+
+  const lines = [
+    headerTitle,
+    `📍 Route: ${fromLabel} → ${toLabel}`,
+    `📅 Date: ${radar.journeyDate} | Class: ${radar.travelClass} | Quota: ${radar.quota}`,
+    `📊 Status: ${availabilitySummary}`
+  ];
+
+  if (customNote.trim()) {
+    lines.push(`📝 Note: ${customNote.trim()}`);
+  }
+
+  lines.push(
+    `🔗 Live Availability Link: ${availabilityUrl}`,
+    `🎫 Book on IRCTC: https://www.irctc.co.in/nget/train-search`
+  );
+
+  return lines.join('\n');
+}
+
+function buildDirectWhatsappHref(phone: string, text: string): string {
+  const digits = phone.replace(/[^0-9]/g, '');
+  const cleanPhone = digits.length === 10 ? `91${digits}` : digits;
+  if (cleanPhone.length >= 10) {
+    return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`;
+  }
+  return `https://wa.me/?text=${encodeURIComponent(text)}`;
+}
+
+interface ShareWhatsappModalProps {
+  radar: ServerRadarJob;
+  allRadars: ServerRadarJob[];
+  onSelectRadar: (radar: ServerRadarJob) => void;
+  onClose: () => void;
+}
+
+const ShareWhatsappModal: React.FC<ShareWhatsappModalProps> = ({
+  radar,
+  allRadars,
+  onSelectRadar,
+  onClose
+}) => {
+  const [phone, setPhone] = useState<string>(() => PhoneNotificationClient.getSavedPhone() || '');
+  const [customNote, setCustomNote] = useState<string>('');
+  const [copiedLink, setCopiedLink] = useState<boolean>(false);
+  const [isSending, setIsSending] = useState<boolean>(false);
+  const [metaStatus, setMetaStatus] = useState<{
+    isConfigured: boolean;
+    isLikelyRealToken: boolean;
+    hasTemplate: boolean;
+    verifiedPhonesCount: number;
+  } | null>(null);
+  const [sendResult, setSendResult] = useState<{
+    success: boolean;
+    deliveredViaMetaApi: boolean;
+    messageId?: string;
+    whatsappDirectUrl: string;
+    error?: string;
+    details?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    RadarApiService.getWhatsappStatus().then(setMetaStatus).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    setSendResult(null);
+  }, [radar.id]);
+
+  const availabilityUrl = buildAvailabilityShareUrl(radar);
+  const previewMessage = buildAvailabilityPreviewText(radar, availabilityUrl, customNote);
+  const instantWhatsappUrl = buildDirectWhatsappHref(phone, previewMessage);
+
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(availabilityUrl);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2500);
+    } catch (err) {
+      console.warn('Clipboard copy failed:', err);
+    }
+  };
+
+  const handleSendViaMetaWhatsapp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSending(true);
+    setSendResult(null);
+    try {
+      const res = await RadarApiService.shareRadarViaWhatsapp(radar.id, {
+        phone: phone.trim() || undefined,
+        availabilityUrl,
+        customNote: customNote.trim() || undefined
+      });
+      setSendResult({
+        success: res.success,
+        deliveredViaMetaApi: res.deliveredViaMetaApi,
+        messageId: res.messageId,
+        whatsappDirectUrl: res.whatsappDirectUrl || instantWhatsappUrl,
+        error: res.error,
+        details: res.details
+      });
+    } catch (err: any) {
+      setSendResult({
+        success: false,
+        deliveredViaMetaApi: false,
+        whatsappDirectUrl: instantWhatsappUrl,
+        error: err?.message || 'Unable to send via Meta WhatsApp API'
+      });
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  const fromName = getStationDisplayName(radar.fromCode, radar.fromName);
+  const toName = getStationDisplayName(radar.toCode, radar.toName);
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="bg-slate-900 border border-slate-700 rounded-3xl max-w-xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+        {/* Header */}
+        <div className="p-5 border-b border-slate-800 flex items-center justify-between bg-slate-950/40">
+          <div className="flex items-center space-x-3">
+            <div className="w-10 h-10 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+              <MessageCircle className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-extrabold text-white flex items-center space-x-2">
+                <span>Share Availability via WhatsApp</span>
+              </h2>
+              <div className="flex items-center space-x-2 mt-0.5">
+                {metaStatus?.isConfigured && metaStatus.isLikelyRealToken ? (
+                  <span className="text-[11px] font-bold text-emerald-400 flex items-center space-x-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    <span>Meta WhatsApp Cloud API Ready</span>
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-semibold text-amber-300">
+                    Meta API Fallback · Direct WhatsApp Share Ready
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-300 hover:text-white transition-colors cursor-pointer"
+            aria-label="Close share modal"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <form onSubmit={handleSendViaMetaWhatsapp} className="p-5 overflow-y-auto space-y-4 flex-1">
+          {/* Radar Selector when multiple radars exist */}
+          {allRadars.length > 1 && (
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                Select Train / Route Radar to Share
+              </label>
+              <select
+                value={radar.id}
+                onChange={(e) => {
+                  const found = allRadars.find((r) => r.id === e.target.value);
+                  if (found) onSelectRadar(found);
+                }}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs font-bold text-white focus:outline-none focus:border-emerald-500"
+              >
+                {allRadars.map((r) => {
+                  const title = r.mode === 'ROUTE'
+                    ? `Route: ${r.fromCode} → ${r.toCode}`
+                    : `${r.trainNumber} ${r.trainName}`;
+                  return (
+                    <option key={r.id} value={r.id}>
+                      {title} ({r.journeyDate} · {r.travelClass}/{r.quota}) — {r.status}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          )}
+
+          {/* Selected Radar Availability Summary Card */}
+          <div className="p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-white">
+                {radar.mode === 'ROUTE'
+                  ? `${fromName} (${radar.fromCode}) → ${toName} (${radar.toCode})`
+                  : `${radar.trainNumber} ${radar.trainName}`}
+              </span>
+              <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                radar.status === 'SEAT_FOUND'
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                  : 'bg-blue-500/15 text-blue-300 border border-blue-500/30'
+              }`}>
+                {radar.status === 'SEAT_FOUND' ? 'SEAT AVAILABLE' : radar.status}
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-400">
+              {formatDateDisplay(radar.journeyDate)} · {radar.travelClass} · {radar.quota}
+            </div>
+            <div className="text-xs text-emerald-300 font-medium">
+              {radar.foundSeatInfo
+                ? `${radar.foundSeatInfo.availabilityCode} (${radar.foundSeatInfo.availableBerths} berths)`
+                : radar.lastStatusText}
+            </div>
+          </div>
+
+          {/* Live Availability Link + Copy */}
+          <div className="space-y-1.5">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Current Train Availability Link
+            </label>
+            <div className="flex items-center space-x-2">
+              <input
+                type="text"
+                readOnly
+                value={availabilityUrl}
+                className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-mono text-slate-300 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleCopyLink}
+                className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer shrink-0 ${
+                  copiedLink
+                    ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                    : 'bg-slate-800 hover:bg-slate-750 border-slate-700 text-slate-200'
+                }`}
+              >
+                {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedLink ? 'Copied' : 'Copy Link'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Recipient Phone & Optional Note */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                Recipient WhatsApp Number
+              </label>
+              <input
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="+91 9876543210 (optional)"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                Custom Note (Optional)
+              </label>
+              <input
+                type="text"
+                value={customNote}
+                onChange={(e) => setCustomNote(e.target.value)}
+                placeholder="e.g. Grab 2 lower berths!"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+          </div>
+
+          {/* Live Message Preview */}
+          <div className="space-y-1.5">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              WhatsApp Message Preview
+            </label>
+            <pre className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-slate-300 font-sans whitespace-pre-wrap break-words max-h-36 overflow-y-auto leading-relaxed">
+              {previewMessage}
+            </pre>
+          </div>
+
+          {/* Delivery Result Feedback */}
+          {sendResult && (
+            <div className={`p-3.5 rounded-2xl border text-xs space-y-2 ${
+              sendResult.deliveredViaMetaApi
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+            }`}>
+              <div className="flex items-start space-x-2">
+                {sendResult.deliveredViaMetaApi ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                )}
+                <div className="space-y-1 flex-1">
+                  <div className="font-bold">
+                    {sendResult.deliveredViaMetaApi
+                      ? 'Sent directly via Meta WhatsApp Cloud API!'
+                      : 'Meta Cloud API could not deliver directly — use the WhatsApp share link below:'}
+                  </div>
+                  {sendResult.messageId && (
+                    <div className="text-[11px] text-emerald-300/90 font-mono">
+                      Message ID: {sendResult.messageId}
+                    </div>
+                  )}
+                  {(sendResult.details || sendResult.error) && (
+                    <div className="text-[11px] opacity-90">
+                      {sendResult.details || sendResult.error}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <a
+                href={sendResult.whatsappDirectUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-colors"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                <span>Open in WhatsApp</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+          )}
+
+          {/* Footer Actions */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
+            <a
+              href={instantWhatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-750 border border-slate-700 text-emerald-300 font-bold text-xs flex items-center space-x-1.5 transition-all"
+            >
+              <MessageCircle className="w-3.5 h-3.5" />
+              <span>Open WhatsApp App</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+
+            <div className="flex items-center space-x-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-300 font-bold text-xs transition-colors cursor-pointer"
+              >
+                Close
+              </button>
+
+              <button
+                type="submit"
+                disabled={isSending}
+                className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center space-x-1.5 transition-all shadow-md shadow-emerald-950/40 cursor-pointer disabled:opacity-50"
+              >
+                {isSending ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Send className="w-3.5 h-3.5" />
+                )}
+                <span>{isSending ? 'Sending...' : 'Send via Meta WhatsApp'}</span>
+              </button>
+            </div>
+          </div>
+        </form>
       </div>
     </div>
   );

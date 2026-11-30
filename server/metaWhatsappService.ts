@@ -317,4 +317,143 @@ export class MetaWhatsappService {
       };
     }
   }
+
+  /**
+   * Return safe integration status metadata (never exposing tokens/secrets)
+   */
+  public static getIntegrationStatus(): {
+    isConfigured: boolean;
+    isLikelyRealToken: boolean;
+    hasTemplate: boolean;
+  } {
+    const config = this.getMetaConfig();
+    return {
+      isConfigured: config.isConfigured,
+      isLikelyRealToken: config.isLikelyRealToken,
+      hasTemplate: Boolean(config.templateName)
+    };
+  }
+
+  /**
+   * Dispatch a shared train availability link & status via Meta WhatsApp Cloud API,
+   * returning accurate Meta delivery state along with a wa.me click-to-chat fallback URL.
+   */
+  public static async sendAvailabilityShareWhatsapp(params: {
+    toPhone: string;
+    message: string;
+    previewUrl?: boolean;
+  }): Promise<MetaWhatsappDispatchResult & { deliveredViaMetaApi: boolean }> {
+    const { toPhone, message, previewUrl = true } = params;
+    const config = this.getMetaConfig();
+    const cleanPhone = this.formatPhoneForWhatsapp(toPhone);
+    const whatsappDirectUrl = cleanPhone
+      ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`
+      : `https://wa.me/?text=${encodeURIComponent(message)}`;
+
+    if (!cleanPhone || cleanPhone.length < 10) {
+      return {
+        success: false,
+        deliveredViaMetaApi: false,
+        provider: 'DEV_MOCK',
+        phone: toPhone,
+        channel: 'WHATSAPP',
+        whatsappDirectUrl: `https://wa.me/?text=${encodeURIComponent(message)}`,
+        error: 'Please enter a valid 10-digit or international WhatsApp phone number.'
+      };
+    }
+
+    if (!config.isConfigured) {
+      console.log(`💬 [Meta WhatsApp Share] Credentials not set. Prepared wa.me link for +${cleanPhone}`);
+      return {
+        success: true,
+        deliveredViaMetaApi: false,
+        provider: 'DEV_MOCK',
+        phone: toPhone,
+        channel: 'WHATSAPP',
+        whatsappDirectUrl,
+        details: 'Meta WhatsApp Cloud API credentials are not configured. Use the WhatsApp Direct link to share immediately.'
+      };
+    }
+
+    if (!config.isLikelyRealToken) {
+      console.warn(`⚠️ [Meta WhatsApp Share] Token format invalid for Meta Cloud API. Returning wa.me fallback.`);
+      return {
+        success: true,
+        deliveredViaMetaApi: false,
+        provider: 'META_WHATSAPP',
+        phone: toPhone,
+        channel: 'WHATSAPP',
+        isOAuthError: true,
+        whatsappDirectUrl,
+        error: 'Configured Meta WhatsApp token is not a valid Graph API Bearer token (starts with EAA...).',
+        details: 'Use the WhatsApp Direct link below or configure a valid Meta System User token.'
+      };
+    }
+
+    try {
+      const endpoint = `https://graph.facebook.com/v20.0/${config.phoneNumberId}/messages`;
+      const payload = {
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: cleanPhone,
+        type: 'text',
+        text: {
+          preview_url: previewUrl,
+          body: message
+        }
+      };
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${config.token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(payload)
+      });
+
+      const data = await res.json();
+      if (res.ok && data?.messages?.[0]?.id) {
+        console.log(`✅ [Meta WhatsApp Share] Delivered availability link to +${cleanPhone}. Message ID: ${data.messages[0].id}`);
+        return {
+          success: true,
+          deliveredViaMetaApi: true,
+          provider: 'META_WHATSAPP',
+          messageId: data.messages[0].id,
+          phone: toPhone,
+          channel: 'WHATSAPP',
+          whatsappDirectUrl,
+          details: 'Shared directly via Meta WhatsApp Business Cloud API'
+        };
+      }
+
+      const errMsg = data?.error?.message || `Meta WhatsApp API HTTP ${res.status}`;
+      const isOAuth = data?.error?.type === 'OAuthException' || data?.error?.code === 190;
+      console.warn(`⚠️ [Meta WhatsApp Share] API declined direct push (${errMsg}); providing wa.me direct link.`);
+
+      return {
+        success: true,
+        deliveredViaMetaApi: false,
+        provider: 'META_WHATSAPP',
+        phone: toPhone,
+        channel: 'WHATSAPP',
+        isOAuthError: isOAuth,
+        whatsappDirectUrl,
+        error: `Meta WhatsApp API: ${errMsg}`,
+        details: 'Direct Cloud API delivery requires an active 24h window or approved template. Use Open in WhatsApp to share right away.'
+      };
+    } catch (err: any) {
+      console.error(`❌ [Meta WhatsApp Share] Network error:`, err);
+      return {
+        success: true,
+        deliveredViaMetaApi: false,
+        provider: 'META_WHATSAPP',
+        phone: toPhone,
+        channel: 'WHATSAPP',
+        whatsappDirectUrl,
+        error: err?.message || 'Failed to reach Meta WhatsApp API endpoint',
+        details: 'Network error reaching Meta Cloud API. Use Open in WhatsApp to share directly.'
+      };
+    }
+  }
 }

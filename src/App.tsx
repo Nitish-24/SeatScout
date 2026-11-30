@@ -73,9 +73,12 @@ export default function App() {
   // Track notified radar events so alerts trigger reliably on new seat release
   const notifiedRadarFingerprintsRef = useRef<Map<string, string>>(new Map());
 
-  // Phone & SMS Notification State
+  // Phone & Alert Notification State
   const [isPhoneModalOpen, setIsPhoneModalOpen] = useState<boolean>(false);
   const [verifiedPhone, setVerifiedPhone] = useState<string | null>(() => PhoneNotificationClient.getSavedPhone());
+  const [hasSavedAlertDetails, setHasSavedAlertDetails] = useState<boolean>(() =>
+    Boolean(PhoneNotificationClient.getSavedPhone() || PhoneNotificationClient.getSavedEmail())
+  );
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermission>(() => {
     if (typeof window !== 'undefined' && 'Notification' in window) {
       return Notification.permission;
@@ -1025,7 +1028,7 @@ export default function App() {
         theme={theme}
         onToggleTheme={handleToggleTheme}
         onOpenPhoneModal={() => setIsPhoneModalOpen(true)}
-        isPhoneVerified={!!verifiedPhone}
+        isPhoneVerified={hasSavedAlertDetails || !!verifiedPhone}
         onRequestNotificationPermission={handleRequestNotificationPermission}
         notificationPermission={notificationPermission}
       />
@@ -1065,7 +1068,14 @@ export default function App() {
       <PhoneNotificationModal
         isOpen={isPhoneModalOpen}
         onClose={() => setIsPhoneModalOpen(false)}
-        onPhoneVerified={(p) => setVerifiedPhone(p)}
+        onPhoneVerified={(p) => {
+          setVerifiedPhone(p || null);
+          setHasSavedAlertDetails(true);
+        }}
+        onAlertPreferencesChanged={(hasSaved, phone) => {
+          setHasSavedAlertDetails(hasSaved);
+          setVerifiedPhone(phone);
+        }}
       />
 
       {/* Manual Browser Settings Guidance Modal when permission is 'denied' */}
@@ -1098,6 +1108,7 @@ export default function App() {
             onNavigateToSearch={() => setCurrentScreen('create')}
             soundEnabled={settings.soundEnabled}
             highlightRadarId={highlightRadarId}
+            hasAlertDetailsSaved={hasSavedAlertDetails}
             onOpenPhoneModal={() => setIsPhoneModalOpen(true)}
             onDeleteRadar={handleDeleteServerRadar}
             onDeleteBatch={handleDeleteServerRadarsBatch}

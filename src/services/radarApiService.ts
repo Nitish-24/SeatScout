@@ -165,4 +165,52 @@ export class RadarApiService {
     const res = await fetch('/api/radar/metrics/clear', { method: 'POST' });
     if (!res.ok) throw new Error('Failed to reset metrics');
   }
+
+  public static async getWhatsappStatus(): Promise<{
+    isConfigured: boolean;
+    isLikelyRealToken: boolean;
+    hasTemplate: boolean;
+    verifiedPhonesCount: number;
+  }> {
+    const res = await fetch('/api/radar/whatsapp-status');
+    if (!res.ok) {
+      return { isConfigured: false, isLikelyRealToken: false, hasTemplate: false, verifiedPhonesCount: 0 };
+    }
+    return await res.json();
+  }
+
+  public static async shareRadarViaWhatsapp(
+    id: string,
+    payload: {
+      phone?: string;
+      availabilityUrl: string;
+      customNote?: string;
+    }
+  ): Promise<{
+    success: boolean;
+    deliveredViaMetaApi: boolean;
+    provider: string;
+    messageId?: string;
+    whatsappDirectUrl: string;
+    messageText: string;
+    error?: string;
+    details?: string;
+    isOAuthError?: boolean;
+    metaStatus?: {
+      isConfigured: boolean;
+      isLikelyRealToken: boolean;
+      hasTemplate: boolean;
+    };
+  }> {
+    const res = await fetch(`/api/radar/${id}/share/whatsapp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok && !data.whatsappDirectUrl) {
+      throw new Error(data.error || 'Failed to share via WhatsApp');
+    }
+    return data;
+  }
 }

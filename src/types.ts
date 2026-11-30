@@ -194,6 +194,7 @@ export interface ServerRadarJob {
   updatedAt: string;
   status: RadarState;
   lastCheckedAt?: string;
+  recentCheckTimes?: string[];
   nextCheckAt?: string;
   checkCount: number;
   failureCount: number;

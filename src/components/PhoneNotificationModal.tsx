@@ -15,12 +15,14 @@ interface PhoneNotificationModalProps {
   isOpen: boolean;
   onClose: () => void;
   onPhoneVerified?: (phone: string) => void;
+  onAlertPreferencesChanged?: (hasSavedDetails: boolean, phone: string | null) => void;
 }
 
 export const PhoneNotificationModal: React.FC<PhoneNotificationModalProps> = ({
   isOpen,
   onClose,
-  onPhoneVerified
+  onPhoneVerified,
+  onAlertPreferencesChanged
 }) => {
   const [phoneDigits, setPhoneDigits] = useState<string>('');
   const [email, setEmail] = useState<string>('');
@@ -123,6 +125,7 @@ export const PhoneNotificationModal: React.FC<PhoneNotificationModalProps> = ({
         if (fullPhone && onPhoneVerified) {
           onPhoneVerified(fullPhone);
         }
+        onAlertPreferencesChanged?.(Boolean(fullPhone || cleanEmail), fullPhone || null);
       } else {
         setError(res.message || 'Could not save alert preferences. Please try again.');
       }
@@ -142,6 +145,7 @@ export const PhoneNotificationModal: React.FC<PhoneNotificationModalProps> = ({
     setIsEditing(true);
     setError(null);
     setSuccessMsg(null);
+    onAlertPreferencesChanged?.(false, null);
   };
 
   return (

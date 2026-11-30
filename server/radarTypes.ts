@@ -45,6 +45,7 @@ export interface RadarJob {
   updatedAt: string; // ISO
   status: RadarState;
   lastCheckedAt?: string;
+  recentCheckTimes?: string[];
   nextCheckAt?: string;
   checkCount: number;
   failureCount: number;
