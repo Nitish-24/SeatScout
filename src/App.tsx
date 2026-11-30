@@ -40,6 +40,7 @@ import { CreateWatchScreen } from './components/CreateWatchScreen';
 import { HowItWorksScreen } from './components/HowItWorksScreen';
 import { HistoryScreen } from './components/HistoryScreen';
 import { RadarDashboard } from './components/RadarDashboard';
+import { AmbientRailwayBackground } from './components/AmbientRailwayBackground';
 import { RadarApiService } from './services/radarApiService';
 import { ServerRadarJob, TrainClass, QuotaType } from './types';
 
@@ -1096,12 +1097,15 @@ export default function App() {
   const totalActiveRadarCount = activeServerRadarsCount;
 
   return (
-    <div className={`min-h-screen flex flex-col font-sans transition-colors duration-200 ${
+    <div className={`relative min-h-screen flex flex-col font-sans transition-colors duration-200 ${
       theme === 'dark' 
         ? 'dark bg-black text-slate-100 selection:bg-blue-600 selection:text-white' 
         : 'bg-[#f8faff] text-slate-900 selection:bg-blue-600 selection:text-white'
     }`}>
       
+      {/* Subtle Ambient Train Animation Layer */}
+      <AmbientRailwayBackground />
+
       {/* Top Header */}
       <SimpleHeader
         currentScreen={currentScreen}
@@ -1171,7 +1175,7 @@ export default function App() {
       />
 
       {/* Main Screen Content (Screen-Wise) */}
-      <main className="flex-1">
+      <main className="relative z-10 flex-1">
         
         {/* Screen 1: Create a Seat Alert */}
         {currentScreen === 'create' && (
@@ -1224,7 +1228,7 @@ export default function App() {
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-blue-100 dark:border-blue-950/80 bg-white dark:bg-black py-6 text-center text-xs text-slate-500 dark:text-slate-400 transition-colors duration-200">
+      <footer className="relative z-10 border-t border-blue-100 dark:border-blue-950/80 bg-white/95 dark:bg-black/95 backdrop-blur-sm py-6 text-center text-xs text-slate-500 dark:text-slate-400 transition-colors duration-200">
         <div className="max-w-4xl mx-auto px-4 space-y-1">
           <p className="font-semibold text-slate-700 dark:text-slate-300">
             SeatScout · Current Booking (<span className="text-blue-600 dark:text-blue-400 font-mono font-bold">CURR_AVBL</span>) Radar for Indian Railways

@@ -2,7 +2,6 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { 
   ArrowRight, 
   ArrowLeftRight,
-  Sparkles, 
   Clock, 
   Users,
   Search,
@@ -32,6 +31,7 @@ import { getCachedStation } from '../services/stationService';
 import { RadarApiService } from '../services/radarApiService';
 import { PushNotificationService } from '../services/pushNotification';
 import { triggerInAppNotification } from '../utils/audioAlert';
+import { HeroTrainCrossing } from './HeroTrainCrossing';
 import {
   TimeSlotId,
   TimeSlotTarget,
@@ -370,20 +370,23 @@ export const CreateWatchScreen: React.FC<CreateWatchScreenProps> = ({
   };
 
   return (
-    <div className="max-w-4xl mx-auto py-6 sm:py-10 px-4 space-y-8">
+    <div className="max-w-4xl mx-auto py-5 sm:py-8 px-4 space-y-6">
       
-      {/* Title & Concept Header */}
-      <div className="text-center space-y-2">
-        <div className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-semibold">
-          <Sparkles className="w-3.5 h-3.5" />
-          <span>Live IRCTC Berth Availability & Current Booking Radar</span>
+      {/* Animated Hero Stage & Concept Header */}
+      <div className="text-center space-y-4">
+        <HeroTrainCrossing />
+
+        <div className="space-y-2">
+          <p className="text-xs font-semibold text-blue-600 dark:text-blue-400 tracking-wide">
+            Live IRCTC Berth Availability <span aria-hidden="true">·</span> Current Booking Radar
+          </p>
+          <h1 className="text-2xl sm:text-4xl font-extrabold text-white tracking-tight text-balance max-w-2xl mx-auto">
+            Search Trains & Check Real-Time Availability
+          </h1>
+          <p className="text-slate-400 text-xs sm:text-sm max-w-xl mx-auto leading-relaxed">
+            Explore real-time seat availability across Indian Railways. Watch for Current Booking berths that open immediately after chart preparation.
+          </p>
         </div>
-        <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-          Search Trains & Check Real-Time Availability
-        </h1>
-        <p className="text-slate-400 text-xs sm:text-sm max-w-lg mx-auto">
-          Explore real-time seat availability across Indian Railways. Watch for Current Booking berths that open immediately after chart preparation.
-        </p>
       </div>
 
       {/* Primary Search Bar Box */}
