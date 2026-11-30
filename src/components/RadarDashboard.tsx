@@ -303,7 +303,7 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
         (!pushStatus.subscribed || pushStatus.permission !== 'granted') &&
         !isPushBannerDismissed &&
         !hasSavedDetails && (
-        <div className="bg-gradient-to-r from-blue-900/40 via-slate-900 to-blue-950/40 border border-blue-500/40 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-lg relative">
+        <div className="bg-gradient-to-r from-blue-50 via-white to-blue-50 dark:from-blue-900/40 dark:via-slate-900 dark:to-blue-950/40 border border-blue-200 dark:border-blue-500/40 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-lg relative">
           <div className="flex items-start space-x-3.5 pr-8 sm:pr-0">
             <div className="p-2.5 rounded-xl bg-blue-500/20 text-blue-400 shrink-0 mt-0.5">
               <BellRing className="w-5 h-5 animate-bounce" />
@@ -1041,15 +1041,15 @@ const RadarCard: React.FC<RadarCardProps> = ({
             if (recentTimes.length === 0) return null;
 
             return (
-              <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-slate-800/70 font-sans text-[11px] text-slate-400">
+              <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-slate-200 dark:border-slate-800/70 font-sans text-[11px] text-slate-400">
                 <span className="text-slate-500 font-medium">Last {recentTimes.length} checks:</span>
                 {recentTimes.map((iso, idx) => (
                   <span
                     key={`${iso}-${idx}`}
                     className={`px-2 py-0.5 rounded-md font-mono text-[10px] border ${
                       idx === 0
-                        ? 'bg-slate-800/90 border-slate-700 text-slate-200 font-semibold'
-                        : 'bg-slate-900/80 border-slate-800 text-slate-400'
+                        ? 'bg-blue-50 dark:bg-slate-800 border-blue-200 dark:border-slate-700 text-blue-800 dark:text-slate-100 font-semibold'
+                        : 'bg-slate-100 dark:bg-slate-900 border-slate-300 dark:border-slate-800 text-slate-700 dark:text-slate-400'
                     }`}
                   >
                     {new Date(iso).toLocaleTimeString([], {

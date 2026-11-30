@@ -628,25 +628,16 @@ export async function fetchRealIrctcAvailabilityForTrain(
 
   let queryFrom = (matchedTrain && matchedTrain.fromStnCode) ? matchedTrain.fromStnCode : cleanFrom;
   let queryTo = (matchedTrain && matchedTrain.toStnCode) ? matchedTrain.toStnCode : cleanTo;
-  const validClasses = matchedTrain?.classes || ['1A', '2A', '3A', '3E', 'SL', 'CC', 'EC', '2S'];
+  let validClasses = matchedTrain?.classes ? [...matchedTrain.classes] : ['1A', '2A', '3A', '3E', 'SL', 'CC', 'EC', '2S'];
 
   let activeClass = cleanClass;
   let isClassSwitched = false;
   if (cleanClass === 'ANY' || cleanClass === 'ALL') {
-    activeClass = matchedTrain?.classes?.[0] || '3A';
+    activeClass = validClasses[0] || '3A';
     isClassSwitched = true;
-  } else if (matchedTrain?.classes && matchedTrain.classes.length > 0) {
-    if (!matchedTrain.classes.includes(cleanClass)) {
-      const isChairCarOnly = matchedTrain.classes.every((c: string) => ['CC', 'EC', 'EA', '2S'].includes(c));
-      const isSleeperOnly = matchedTrain.classes.every((c: string) => ['1A', '2A', '3A', '3E', 'SL'].includes(c));
-      if (isChairCarOnly && ['1A', '2A', '3A', '3E', 'SL'].includes(cleanClass)) {
-        activeClass = matchedTrain.classes[0] || 'CC';
-        isClassSwitched = true;
-      } else if (isSleeperOnly && ['CC', 'EC', 'EA'].includes(cleanClass)) {
-        activeClass = matchedTrain.classes[0] || '3A';
-        isClassSwitched = true;
-      }
-    }
+  } else if (matchedTrain?.classes && matchedTrain.classes.length > 0 && !matchedTrain.classes.includes(cleanClass)) {
+    activeClass = matchedTrain.classes[0] || 'SL';
+    isClassSwitched = true;
   }
 
   const cacheKey = `avl_${cleanTrainNo}_${queryFrom}_${queryTo}_${cleanClass}_${cleanQuota}_${dateFmt(baseDate)}`;
@@ -809,17 +800,27 @@ export async function fetchRealIrctcAvailabilityForTrain(
     }
 
     // Check if Ixigo told us the class doesn't exist on this train route (Error 533)
-    if (batch1Res?.error?.code === 533 || batch2Res?.error?.code === 533) {
-      console.log(`[IxigoAvailability] Class ${activeClass} does not exist on train ${cleanTrainNo}. Resolving train valid classes...`);
-      const fallbackClass = validClasses.find((c: string) => c !== activeClass) || validClasses[0] || 'CC';
-      if (fallbackClass !== activeClass) {
-        activeClass = fallbackClass;
-        isClassSwitched = true;
-        console.log(`[IxigoAvailability] Auto-querying valid class ${fallbackClass} for train ${cleanTrainNo}`);
-        [batch1Res, batch2Res] = await Promise.all([
+    // Only reject a class when the primary batch (batch 1) itself failed with 533 and returned no days.
+    // (Batch 2 for +4 days can return 533 due to train schedule/ARP limits across ALL classes.)
+    const hasBatch1Days = Array.isArray(batch1Res?.data?.avlDayList) && batch1Res.data.avlDayList.length > 0;
+    if (!hasBatch1Days && batch1Res?.error?.code === 533) {
+      const rejectedCls = activeClass;
+      const candidateFallbacks = validClasses.filter((c: string) => c !== rejectedCls && c !== cleanClass);
+      const fallbackClass = candidateFallbacks[0] || (rejectedCls !== 'SL' ? 'SL' : '');
+      if (fallbackClass && fallbackClass !== activeClass) {
+        const [retryBatch1, retryBatch2] = await Promise.all([
           fetchIxigoBatch(dateFmt(baseDate), fallbackClass, queryFrom, queryTo),
           fetchIxigoBatch(dateFmt(secondBatchDate), fallbackClass, queryFrom, queryTo)
         ]);
+        const fallbackHasDays = Array.isArray(retryBatch1?.data?.avlDayList) && retryBatch1.data.avlDayList.length > 0;
+        if (fallbackHasDays) {
+          console.log(`[IxigoAvailability] Class ${rejectedCls} does not exist on train ${cleanTrainNo}. Switched to ${fallbackClass}.`);
+          validClasses = validClasses.filter((c: string) => c !== rejectedCls && c !== cleanClass);
+          activeClass = fallbackClass;
+          isClassSwitched = true;
+          batch1Res = retryBatch1;
+          batch2Res = retryBatch2;
+        }
       }
     }
 

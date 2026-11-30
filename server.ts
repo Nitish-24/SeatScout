@@ -502,7 +502,7 @@ app.get('/api/trains/availability', async (req, res) => {
       const effectiveClass = (realAvailability as any).effectiveClass || travelClass;
       const isClassSwitched = Boolean((realAvailability as any).isClassSwitched);
       let validClasses = (realAvailability as any).validClasses || (known ? known.classes : null);
-      if (!validClasses || validClasses.length <= 1) {
+      if (!validClasses || validClasses.length === 0) {
         if (['CC', 'EC', 'EA'].includes(effectiveClass)) {
           validClasses = ['CC', 'EC'];
         } else if (effectiveClass === '2S') {

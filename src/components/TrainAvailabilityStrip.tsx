@@ -38,6 +38,7 @@ export const TrainAvailabilityStrip: React.FC<TrainAvailabilityStripProps> = ({
   const effectiveClass = selectedClass === 'ANY' ? (availableClasses[0] || 'CC') : selectedClass;
   const [activeTab, setActiveTab] = useState<TrainClass>(effectiveClass);
   const [serverValidClasses, setServerValidClasses] = useState<TrainClass[] | null>(null);
+  const [rejectedClasses, setRejectedClasses] = useState<Set<TrainClass>>(() => new Set());
   const [selectedDayIdx, setSelectedDayIdx] = useState<number>(0);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
@@ -57,10 +58,24 @@ export const TrainAvailabilityStrip: React.FC<TrainAvailabilityStripProps> = ({
 
   const prevSelectedClassRef = useRef<TrainClass>(selectedClass);
   const lastParamsRef = useRef<string>('');
+  const rejectedClassesRef = useRef<Set<TrainClass>>(new Set());
+  const autoSwitchCountRef = useRef<number>(0);
 
-  // Sync if selectedClass prop changes from parent
+  // Reset class overrides when switching trains
   useEffect(() => {
-    if (selectedClass !== 'ANY' && selectedClass !== prevSelectedClassRef.current) {
+    rejectedClassesRef.current = new Set();
+    autoSwitchCountRef.current = 0;
+    setServerValidClasses(null);
+    setRejectedClasses(new Set());
+  }, [trainNumber]);
+
+  // Sync if selectedClass prop changes from parent (ignoring classes already known to be unattached)
+  useEffect(() => {
+    if (
+      selectedClass !== 'ANY' &&
+      selectedClass !== prevSelectedClassRef.current &&
+      !rejectedClassesRef.current.has(selectedClass)
+    ) {
       prevSelectedClassRef.current = selectedClass;
       setActiveTab(selectedClass);
     }
@@ -104,10 +119,45 @@ export const TrainAvailabilityStrip: React.FC<TrainAvailabilityStripProps> = ({
           setUnavailableReason('');
           setLastRefreshedAt(new Date());
           if (res.source) setDataSource(res.source);
-          if (res.validClasses && res.validClasses.length > 0) {
-            setServerValidClasses(res.validClasses);
+
+          const canAutoSwitch =
+            res.isClassSwitched &&
+            res.effectiveClass &&
+            res.effectiveClass !== activeTab &&
+            !rejectedClassesRef.current.has(res.effectiveClass) &&
+            autoSwitchCountRef.current < 2;
+
+          if (canAutoSwitch && res.effectiveClass) {
+            const unattached = activeTab;
+            const targetClass = res.effectiveClass;
+            autoSwitchCountRef.current += 1;
+            rejectedClassesRef.current.add(unattached);
+            if (res.requestedClass && res.requestedClass !== 'ANY' && res.requestedClass !== targetClass) {
+              rejectedClassesRef.current.add(res.requestedClass as TrainClass);
+            }
+            setRejectedClasses(new Set(rejectedClassesRef.current));
+            if (res.validClasses && res.validClasses.length > 0) {
+              setServerValidClasses(
+                res.validClasses.filter((c) => !rejectedClassesRef.current.has(c as TrainClass))
+              );
+            }
+            setClassNotice(null);
+            prevSelectedClassRef.current = targetClass;
+            // Pre-mark target params key so switching activeTab doesn't trigger a redundant refetch/flicker
+            lastParamsRef.current = `${trainNumber}_${targetClass}_${quota}_${startDate || ''}_${fromCode || ''}_${toCode || ''}`;
+            setActiveTab(targetClass);
+            if (onClassChange) {
+              onClassChange(targetClass);
+            }
+          } else {
+            if (res.validClasses && res.validClasses.length > 0) {
+              const filtered = res.validClasses.filter((c) => !rejectedClassesRef.current.has(c as TrainClass));
+              if (filtered.length > 0) {
+                setServerValidClasses(filtered);
+              }
+            }
+            setClassNotice(null);
           }
-          setClassNotice(res.classWarning || null);
         } else {
           // Reject empty or malformed data packets; reflect Data Unavailable state
           setDays([]);
@@ -138,6 +188,7 @@ export const TrainAvailabilityStrip: React.FC<TrainAvailabilityStripProps> = ({
 
   const handleTabClick = (cls: TrainClass) => {
     if (cls === activeTab) return;
+    prevSelectedClassRef.current = cls;
     setActiveTab(cls);
     setClassNotice(null);
     if (onClassChange) {
@@ -166,10 +217,44 @@ export const TrainAvailabilityStrip: React.FC<TrainAvailabilityStripProps> = ({
         setLastRefreshedAt(new Date());
         setRefreshSuccess(true);
         if (res.source) setDataSource(res.source);
-        if (res.validClasses && res.validClasses.length > 0) {
-          setServerValidClasses(res.validClasses);
+
+        const canAutoSwitch =
+          res.isClassSwitched &&
+          res.effectiveClass &&
+          res.effectiveClass !== activeTab &&
+          !rejectedClassesRef.current.has(res.effectiveClass) &&
+          autoSwitchCountRef.current < 2;
+
+        if (canAutoSwitch && res.effectiveClass) {
+          const unattached = activeTab;
+          const targetClass = res.effectiveClass;
+          autoSwitchCountRef.current += 1;
+          rejectedClassesRef.current.add(unattached);
+          if (res.requestedClass && res.requestedClass !== 'ANY' && res.requestedClass !== targetClass) {
+            rejectedClassesRef.current.add(res.requestedClass as TrainClass);
+          }
+          setRejectedClasses(new Set(rejectedClassesRef.current));
+          if (res.validClasses && res.validClasses.length > 0) {
+            setServerValidClasses(
+              res.validClasses.filter((c) => !rejectedClassesRef.current.has(c as TrainClass))
+            );
+          }
+          setClassNotice(null);
+          prevSelectedClassRef.current = targetClass;
+          lastParamsRef.current = `${trainNumber}_${targetClass}_${quota}_${startDate || ''}_${fromCode || ''}_${toCode || ''}`;
+          setActiveTab(targetClass);
+          if (onClassChange) {
+            onClassChange(targetClass);
+          }
+        } else {
+          if (res.validClasses && res.validClasses.length > 0) {
+            const filtered = res.validClasses.filter((c) => !rejectedClassesRef.current.has(c as TrainClass));
+            if (filtered.length > 0) {
+              setServerValidClasses(filtered);
+            }
+          }
+          setClassNotice(null);
         }
-        setClassNotice(res.classWarning || null);
         setTimeout(() => setRefreshSuccess(false), 3500);
       } else {
         setDays([]);
@@ -187,32 +272,37 @@ export const TrainAvailabilityStrip: React.FC<TrainAvailabilityStripProps> = ({
     }
   };
 
-  // Determine comprehensive, train-accurate class suite so user can always switch seat classes
+  // Show only coach classes actually attached to this train
   const displayedClasses: TrainClass[] = React.useMemo(() => {
     const set = new Set<TrainClass>();
 
-    // 1. Add all classes known from train schedule props
-    if (Array.isArray(availableClasses) && availableClasses.length > 0) {
-      availableClasses.forEach((c) => {
-        if (c && c !== 'ANY') set.add(c as TrainClass);
+    // Prefer authoritative server validClasses when available; otherwise use train schedule classes
+    const sourceClasses =
+      Array.isArray(serverValidClasses) && serverValidClasses.length > 0
+        ? serverValidClasses
+        : availableClasses;
+
+    if (Array.isArray(sourceClasses) && sourceClasses.length > 0) {
+      sourceClasses.forEach((c) => {
+        if (c && c !== 'ANY' && !rejectedClasses.has(c as TrainClass)) {
+          set.add(c as TrainClass);
+        }
       });
     }
 
-    // 2. Add server valid classes if multiple
-    if (Array.isArray(serverValidClasses) && serverValidClasses.length > 1) {
-      serverValidClasses.forEach((c) => {
-        if (c && c !== 'ANY') set.add(c as TrainClass);
-      });
-    }
-
-    // 3. Always include activeTab
-    if (activeTab && activeTab !== 'ANY') {
+    // Include activeTab only if it wasn't rejected as unattached and we don't have a server list excluding it
+    if (
+      activeTab &&
+      activeTab !== 'ANY' &&
+      !rejectedClasses.has(activeTab) &&
+      (!serverValidClasses || serverValidClasses.length === 0 || serverValidClasses.includes(activeTab))
+    ) {
       set.add(activeTab);
     }
 
-    // 4. If we only have 1 or 0 classes, infer the realistic Indian Railways train class suite
-    if (set.size <= 1) {
-      const isChairCar = ['CC', 'EC', 'EA'].includes(activeTab) || 
+    // Only infer default classes if the train returned zero valid classes
+    if (set.size === 0) {
+      const isChairCar = ['CC', 'EC', 'EA'].includes(activeTab) ||
         (availableClasses && availableClasses.some((c) => ['CC', 'EC'].includes(c)));
       const isSecondSittingOnly = activeTab === '2S';
 
@@ -221,9 +311,7 @@ export const TrainAvailabilityStrip: React.FC<TrainAvailabilityStripProps> = ({
         set.add('EC');
       } else if (isSecondSittingOnly) {
         set.add('2S');
-        set.add('CC');
       } else {
-        // Standard sleeper & AC mail/express train (Sleeper, 3E, 3A, 2A, 1A)
         set.add('SL');
         set.add('3E');
         set.add('3A');
@@ -246,7 +334,7 @@ export const TrainAvailabilityStrip: React.FC<TrainAvailabilityStripProps> = ({
     };
 
     return Array.from(set).sort((a, b) => (sortPriority[a] || 99) - (sortPriority[b] || 99));
-  }, [availableClasses, serverValidClasses, activeTab]);
+  }, [availableClasses, serverValidClasses, rejectedClasses, activeTab]);
 
   return (
     <div className="rounded-2xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800/90 overflow-hidden shadow-sm space-y-0">
