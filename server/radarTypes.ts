@@ -12,6 +12,8 @@ export interface MonitoredTrainStatus {
   lastStatus?: 'AVAILABLE' | 'CURR_AVBL' | 'NOT_AVAILABLE' | 'CHECKING' | 'DEPARTED';
   seatsCount?: number;
   statusText?: string;
+  matchedClass?: string;
+  fare?: number;
   lastCheckedAt?: string;
   isStale?: boolean;
   bookingUrl?: string;
@@ -21,6 +23,10 @@ export interface AvailableTrainAlertItem {
   trainNumber: string;
   trainName: string;
   departureTime?: string;
+  arrivalTime?: string;
+  duration?: string;
+  travelClass?: string;
+  fare?: number;
   seatsCount: number;
   statusCode: string;
   statusText: string;
@@ -70,6 +76,10 @@ export interface RadarJob {
     bookingUrl: string;
     travelClass: string;
     quota: string;
+    departureTime?: string;
+    arrivalTime?: string;
+    duration?: string;
+    estimatedFare?: number;
     allAvailableTrains?: AvailableTrainAlertItem[];
   };
 

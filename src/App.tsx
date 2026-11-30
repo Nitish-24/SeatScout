@@ -3,7 +3,8 @@ import {
   SeatScoutWatch, 
   NotificationSettings, 
   AlertHistoryItem,
-  PingLogEntry
+  PingLogEntry,
+  AvailableTrainAlertItem
 } from './types';
 import { 
   getInitialWatches, 
@@ -311,15 +312,23 @@ export default function App() {
           availabilityCode: availableTrains[0]?.statusText || 'CURR_AVBL',
           detectedAt: new Date().toISOString(),
           bookingUrl: 'https://www.irctc.co.in/nget/train-search',
-          travelClass: radar.travelClass,
+          travelClass: availableTrains[0]?.matchedClass || radar.travelClass,
           quota: radar.quota,
+          departureTime: availableTrains[0]?.departureTime,
+          arrivalTime: availableTrains[0]?.arrivalTime,
+          duration: availableTrains[0]?.duration,
+          estimatedFare: availableTrains[0]?.fare,
           allAvailableTrains: availableTrains.map((at) => ({
             trainNumber: at.trainNumber,
             trainName: at.trainName,
             departureTime: at.departureTime,
+            arrivalTime: at.arrivalTime,
+            duration: at.duration,
+            travelClass: at.matchedClass || (radar.travelClass !== 'ANY' && radar.travelClass !== 'ALL' ? radar.travelClass : undefined),
+            fare: at.fare,
             seatsCount: at.seatsCount || 4,
             statusCode: at.lastStatus === 'CURR_AVBL' ? 'CURR_AVBL' : 'AVAILABLE',
-            statusText: at.statusText,
+            statusText: at.statusText || 'CURR_AVBL',
             bookingUrl: 'https://www.irctc.co.in/nget/train-search'
           }))
         };
@@ -346,10 +355,10 @@ export default function App() {
 
           let body = '';
           if (isRoute && trains.length > 1) {
-            const trainList = trains.slice(0, 3).map((t) => `${t.trainNumber} (${t.seatsCount} seats)`).join(', ');
+            const trainList = trains.slice(0, 3).map((t) => `${t.trainNumber} ${t.trainName} (${t.seatsCount} seats)`).join(', ');
             body = `Seats released on ${trains.length} trains: ${trainList}. Tap to view and book on IRCTC!`;
           } else {
-            body = `${primary.availableBerths} berth(s) available on ${primary.trainNumber} ${primary.trainName} for ${radar.journeyDate} (${radar.travelClass}). Tap to book on IRCTC!`;
+            body = `${primary.availableBerths} berth(s) available on ${primary.trainNumber} ${primary.trainName} for ${radar.journeyDate} (${primary.travelClass || radar.travelClass}). Tap to book on IRCTC!`;
           }
 
           // 3. Trigger In-App Notification Toast Popup (Top-Right of screen)
@@ -362,7 +371,7 @@ export default function App() {
             fromCode: radar.fromCode,
             toCode: radar.toCode,
             journeyDate: radar.journeyDate,
-            travelClass: radar.travelClass,
+            travelClass: primary.travelClass || radar.travelClass,
             quota: radar.quota,
             bookingUrl: primary.bookingUrl || 'https://www.irctc.co.in/nget/train-search',
             radarId: radar.id,
@@ -381,7 +390,8 @@ export default function App() {
             }
           });
 
-          // 5. Open the celebration and booking modal popup
+          // 5. Open the celebration and booking modal popup (clear any stale watch modal so Route Radar details display)
+          setActiveModalWatch(null);
           setActiveModalRadar(radar);
 
           // 5. Record to alert history
@@ -479,32 +489,58 @@ export default function App() {
   };
 
   // Trigger Seat Available Alert (The Core Magical Moment)
-  const triggerSeatAvailableAlert = useCallback((watchId: string, customBerths = 4) => {
+  const triggerSeatAvailableAlert = useCallback((
+    watchId: string,
+    customBerths = 4,
+    detected?: {
+      trainNumber?: string;
+      trainName?: string;
+      availabilityCode?: string;
+      travelClass?: TrainClass;
+      departureTime?: string;
+      arrivalTime?: string;
+      duration?: string;
+      estimatedFare?: number;
+      allAvailableTrains?: AvailableTrainAlertItem[];
+    }
+  ) => {
     setWatches((prevWatches) => {
       let targetFoundWatch: SeatScoutWatch | null = null;
 
       const updated = prevWatches.map((w) => {
         if (w.id !== watchId) return w;
 
+        const resolvedTrainNumber = detected?.trainNumber || (w.trainNumber === 'ALL' ? '' : w.trainNumber) || '12012';
+        const resolvedTrainName =
+          detected?.trainName ||
+          (w.trainName && !w.trainName.startsWith('All Trains on Route') ? w.trainName : '') ||
+          `Train ${resolvedTrainNumber}`;
+        const resolvedClass = detected?.travelClass || w.travelClass;
+        const resolvedCode = detected?.availabilityCode || `CURR_AVBL ${String(customBerths).padStart(4, '0')}`;
+
         const foundInfo = {
-          trainNumber: w.trainNumber === 'ALL' ? '12012' : w.trainNumber || '12012',
-          trainName: w.trainName || 'Kalka Shatabdi Express',
+          trainNumber: resolvedTrainNumber,
+          trainName: resolvedTrainName,
           availableBerths: customBerths,
-          availabilityCode: `CURR_AVBL ${String(customBerths).padStart(4, '0')}`,
+          availabilityCode: resolvedCode,
           detectedAt: new Date().toISOString(),
           bookingUrl: 'https://www.irctc.co.in/nget/train-search',
-          travelClass: w.travelClass,
+          travelClass: resolvedClass,
           quota: w.quota,
-          estimatedFare: 845
+          estimatedFare: detected?.estimatedFare,
+          departureTime: detected?.departureTime || w.departureTime,
+          arrivalTime: detected?.arrivalTime,
+          duration: detected?.duration,
+          allAvailableTrains: detected?.allAvailableTrains
         };
 
         const alertLogEntry: PingLogEntry = {
           id: `alert-log-${Date.now()}`,
           timestamp: new Date().toISOString(),
-          statusText: `🎉 CURR_AVBL ${customBerths} BERTHS CONFIRMED AVAILABLE`,
-          availabilityCode: 'CURR_AVBL',
+          statusText: `🎉 ${resolvedCode} (${customBerths} BERTHS CONFIRMED AVAILABLE)`,
+          availabilityCode: resolvedCode.includes('CURR') ? 'CURR_AVBL' : 'AVAILABLE',
           seatsAvailable: customBerths,
-          trainNumber: w.trainNumber === 'ALL' ? '12012' : w.trainNumber,
+          trainNumber: resolvedTrainNumber,
           adaptiveIntervalSeconds: w.adaptivePolling?.effectiveIntervalSeconds || w.checkIntervalSeconds || 15,
           latencyMs: 42,
           reason: '🚨 Instant Alert: IRCTC Current Booking released'
@@ -523,7 +559,8 @@ export default function App() {
         return updatedWatch;
       });
 
-      if (targetFoundWatch) {
+      if (targetFoundWatch && targetFoundWatch.foundSeatInfo) {
+        const info = targetFoundWatch.foundSeatInfo;
         // Trigger Audio Chime
         if (settings.soundEnabled) {
           playSeatAlertSound('chime', settings.volume);
@@ -531,41 +568,41 @@ export default function App() {
 
         // Trigger In-App Notification Toast Popup (Top-Right)
         triggerInAppNotification({
-          title: `🎉 Seat Available: ${targetFoundWatch.trainNumber} ${targetFoundWatch.trainName}`,
-          body: `${targetFoundWatch.fromStation.city} → ${targetFoundWatch.toStation.city} | ${targetFoundWatch.journeyDate} | ${targetFoundWatch.travelClass} (${targetFoundWatch.quota}) | CURR_AVBL ${String(customBerths).padStart(4, '0')}`,
-          trainNumber: targetFoundWatch.trainNumber,
-          trainName: targetFoundWatch.trainName,
+          title: `🎉 Seat Available: ${info.trainNumber} ${info.trainName}`,
+          body: `${targetFoundWatch.fromStation.city} → ${targetFoundWatch.toStation.city} | ${targetFoundWatch.journeyDate} | ${info.travelClass} (${targetFoundWatch.quota}) | ${info.availabilityCode}`,
+          trainNumber: info.trainNumber,
+          trainName: info.trainName,
           availableBerths: customBerths,
           fromCode: targetFoundWatch.fromStation.code,
           toCode: targetFoundWatch.toStation.code,
           journeyDate: targetFoundWatch.journeyDate,
-          travelClass: targetFoundWatch.travelClass,
+          travelClass: info.travelClass,
           quota: targetFoundWatch.quota,
           type: 'SEAT_FOUND'
         });
 
         // Trigger Desktop Push Notification
-        sendDesktopNotification(`🎉 Seat Available: ${targetFoundWatch.trainNumber} ${targetFoundWatch.trainName}`, {
-          body: `${targetFoundWatch.fromStation.city} → ${targetFoundWatch.toStation.city} | ${targetFoundWatch.journeyDate} | ${targetFoundWatch.travelClass} (${targetFoundWatch.quota}) | CURR_AVBL 0004`
+        sendDesktopNotification(`🎉 Seat Available: ${info.trainNumber} ${info.trainName}`, {
+          body: `${targetFoundWatch.fromStation.city} → ${targetFoundWatch.toStation.city} | ${targetFoundWatch.journeyDate} | ${info.travelClass} (${targetFoundWatch.quota}) | ${info.availabilityCode}`
         });
 
         // Trigger SMS Notification if user verified phone number
         if (verifiedPhone) {
           PhoneNotificationClient.sendAlert({
             phone: verifiedPhone,
-            trainNumber: targetFoundWatch.trainNumber,
-            trainName: targetFoundWatch.trainName,
+            trainNumber: info.trainNumber,
+            trainName: info.trainName,
             fromStation: targetFoundWatch.fromStation.code,
             toStation: targetFoundWatch.toStation.code,
             journeyDate: targetFoundWatch.journeyDate,
-            travelClass: targetFoundWatch.travelClass,
+            travelClass: info.travelClass,
             quota: targetFoundWatch.quota,
             availableBerths: customBerths,
             channel: 'BOTH'
           }).catch((err) => console.warn('Automatic SMS alert error:', err));
         }
 
-        // Set active watch and open celebratory modal
+        // Set active watch and open celebratory modal (preferring server radar if one already matches)
         setActiveWatchId(targetFoundWatch.id);
         setActiveModalWatch(targetFoundWatch);
         setCurrentScreen('monitoring');
@@ -635,6 +672,7 @@ export default function App() {
                   recordNetworkObservation(durationMs, true);
 
                   const trains = searchRes?.trains || [];
+                  const availableTrainsList: AvailableTrainAlertItem[] = [];
                   let availableTrainFound: any = null;
                   let foundSeatsCount = 0;
                   let statusText = `Monitoring all ${trains.length || 'corridor'} trains · Waiting for current booking`;
@@ -643,27 +681,59 @@ export default function App() {
                   for (const t of trains) {
                     const cache = (t as any).liveAvailability || (t as any).avaiblitycache;
                     if (cache && typeof cache === 'object') {
+                      let bestForTrain: AvailableTrainAlertItem | null = null;
                       for (const [cls, item] of Object.entries(cache)) {
                         if (watch.travelClass !== 'ANY' && watch.travelClass !== 'ALL' && cls !== watch.travelClass) continue;
-                        const raw = String((item as any)?.Availability || (item as any)?.availability || (item as any)?.AvailabilityDisplayName || (item as any)?.availabilityDisplayName || '').toUpperCase();
+                        const displayRaw = String((item as any)?.availabilityDisplayName || (item as any)?.AvailabilityDisplayName || (item as any)?.availability || (item as any)?.Availability || '').trim();
+                        const raw = displayRaw.toUpperCase();
                         if (raw.includes('CURR') || raw.includes('CURRENT') || raw.includes('AVAILABLE') || raw.includes('AVL')) {
                           const m = raw.match(/\d+/g);
                           const count = m ? parseInt(m[m.length - 1], 10) : (raw.includes('CURR') ? 4 : 1);
                           if (count > 0) {
-                            availableTrainFound = t;
-                            foundSeatsCount = count;
-                            statusText = `🎉 ${t.number || (t as any).trainNumber} ${t.name || (t as any).trainName}: ${raw}`;
-                            avlCode = raw.includes('CURR') ? 'CURR_AVBL' : 'AVAILABLE';
-                            break;
+                            const rawFare = Number((item as any)?.fare || (item as any)?.Fare);
+                            const candidate: AvailableTrainAlertItem = {
+                              trainNumber: String(t.number || (t as any).trainNumber || ''),
+                              trainName: String(t.name || (t as any).trainName || ''),
+                              departureTime: t.departureTime,
+                              arrivalTime: t.arrivalTime,
+                              duration: t.duration,
+                              travelClass: cls,
+                              fare: !isNaN(rawFare) && rawFare > 0 ? Math.round(rawFare) : undefined,
+                              seatsCount: count,
+                              statusCode: raw.includes('CURR') ? 'CURR_AVBL' : 'AVAILABLE',
+                              statusText: displayRaw || (raw.includes('CURR') ? `CURR_AVBL ${count}` : `AVL ${count}`),
+                              bookingUrl: 'https://www.irctc.co.in/nget/train-search'
+                            };
+                            if (!bestForTrain || (candidate.statusCode === 'CURR_AVBL' && bestForTrain.statusCode !== 'CURR_AVBL') || candidate.seatsCount > bestForTrain.seatsCount) {
+                              bestForTrain = candidate;
+                            }
                           }
                         }
                       }
+                      if (bestForTrain) {
+                        availableTrainsList.push(bestForTrain);
+                        if (!availableTrainFound) {
+                          availableTrainFound = bestForTrain;
+                          foundSeatsCount = bestForTrain.seatsCount;
+                          statusText = `🎉 ${bestForTrain.trainNumber} ${bestForTrain.trainName}: ${bestForTrain.statusText}`;
+                          avlCode = bestForTrain.statusCode;
+                        }
+                      }
                     }
-                    if (availableTrainFound) break;
                   }
 
                   if (availableTrainFound) {
-                    triggerSeatAvailableAlert(watch.id, foundSeatsCount || 4);
+                    triggerSeatAvailableAlert(watch.id, foundSeatsCount || 4, {
+                      trainNumber: availableTrainFound.trainNumber,
+                      trainName: availableTrainFound.trainName,
+                      availabilityCode: availableTrainFound.statusText,
+                      travelClass: (availableTrainFound.travelClass || watch.travelClass) as TrainClass,
+                      departureTime: availableTrainFound.departureTime,
+                      arrivalTime: availableTrainFound.arrivalTime,
+                      duration: availableTrainFound.duration,
+                      estimatedFare: availableTrainFound.fare,
+                      allAvailableTrains: availableTrainsList
+                    });
                   }
 
                   const newPing: PingLogEntry = {
@@ -715,7 +785,14 @@ export default function App() {
                     );
 
                     if (isSeatAvailable) {
-                      triggerSeatAvailableAlert(watch.id, match.seatsCount || 4);
+                      triggerSeatAvailableAlert(watch.id, match.seatsCount || 4, {
+                        trainNumber: watch.trainNumber,
+                        trainName: watch.trainName,
+                        availabilityCode: match.statusText,
+                        travelClass: (liveDetailed.effectiveClass || watch.travelClass) as TrainClass,
+                        departureTime: watch.departureTime,
+                        estimatedFare: match.fare
+                      });
                     }
 
                     const newPing: PingLogEntry = {
@@ -880,7 +957,14 @@ export default function App() {
         );
 
         if (isSeatAvailable) {
-          triggerSeatAvailableAlert(targetWatch.id, match.seatsCount || 4);
+          triggerSeatAvailableAlert(targetWatch.id, match.seatsCount || 4, {
+            trainNumber: targetWatch.trainNumber,
+            trainName: targetWatch.trainName,
+            availabilityCode: match.statusText,
+            travelClass: (liveDetailed.effectiveClass || targetWatch.travelClass) as TrainClass,
+            departureTime: targetWatch.departureTime,
+            estimatedFare: match.fare
+          });
         }
 
         const adaptive = calculateAdaptivePolling(targetWatch);
@@ -1114,7 +1198,10 @@ export default function App() {
             onDeleteBatch={handleDeleteServerRadarsBatch}
             onDeleteAll={handleDeleteAllServerRadars}
             onPauseAll={handlePauseAllServerRadars}
-            onOpenAlertModal={(r) => setActiveModalRadar(r)}
+            onOpenAlertModal={(r) => {
+              setActiveModalWatch(null);
+              setActiveModalRadar(r);
+            }}
           />
         )}
 

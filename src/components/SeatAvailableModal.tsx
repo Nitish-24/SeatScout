@@ -60,18 +60,80 @@ export const SeatAvailableModal: React.FC<SeatAvailableModalProps> = ({
 
   if (!isOpen || !hasData) return null;
 
-  // Normalize details from either watch or radar
-  const isRouteRadar = Boolean(radar && radar.mode === 'ROUTE');
-  const fromCode = watch ? watch.fromStation.code : radar!.fromCode;
-  const fromName = watch ? watch.fromStation.name : (radar!.fromName || radar!.fromCode);
-  const toCode = watch ? watch.toStation.code : radar!.toCode;
-  const toName = watch ? watch.toStation.name : (radar!.toName || radar!.toCode);
-  const journeyDate = watch ? watch.journeyDate : radar!.journeyDate;
-  const travelClass = (watch ? watch.travelClass : radar!.travelClass) as TrainClass;
-  const quota = (watch ? watch.quota : radar!.quota) as QuotaType;
+  // Normalize details from either radar or watch (prefer authoritative server radar details if both exist)
+  const foundSeatInfo = radar?.foundSeatInfo || watch?.foundSeatInfo;
+  if (!foundSeatInfo) return null;
 
-  const foundSeatInfo = watch ? watch.foundSeatInfo! : radar!.foundSeatInfo!;
-  const allAvailableTrains = foundSeatInfo.allAvailableTrains || [];
+  const isRouteRadar = Boolean(
+    (radar && radar.mode === 'ROUTE') ||
+    (watch && watch.trainNumber === 'ALL') ||
+    (foundSeatInfo.allAvailableTrains && foundSeatInfo.allAvailableTrains.length > 0)
+  );
+  const fromCode = radar ? radar.fromCode : watch!.fromStation.code;
+  const fromName = radar ? (radar.fromName || radar.fromCode) : watch!.fromStation.name;
+  const toCode = radar ? radar.toCode : watch!.toStation.code;
+  const toName = radar ? (radar.toName || radar.toCode) : watch!.toStation.name;
+  const journeyDate = radar ? radar.journeyDate : watch!.journeyDate;
+  // Build available trains list (preferring foundSeatInfo.allAvailableTrains, falling back to available monitoredTrains)
+  const fallbackRouteTrains = (radar?.monitoredTrains || [])
+    .filter((t) => t.lastStatus === 'CURR_AVBL' || (t.lastStatus === 'AVAILABLE' && (t.seatsCount || 0) > 0))
+    .map((t) => ({
+      trainNumber: t.trainNumber,
+      trainName: t.trainName,
+      departureTime: t.departureTime,
+      arrivalTime: t.arrivalTime,
+      duration: t.duration,
+      travelClass: t.matchedClass || (radar?.travelClass !== 'ANY' && radar?.travelClass !== 'ALL' ? radar?.travelClass : undefined),
+      fare: t.fare,
+      seatsCount: t.seatsCount || 1,
+      statusCode: t.lastStatus || 'CURR_AVBL',
+      statusText: t.statusText || 'CURR_AVBL',
+      bookingUrl: t.bookingUrl || 'https://www.irctc.co.in/nget/train-search'
+    }));
+
+  const allAvailableTrains =
+    foundSeatInfo.allAvailableTrains && foundSeatInfo.allAvailableTrains.length > 0
+      ? foundSeatInfo.allAvailableTrains
+      : fallbackRouteTrains;
+
+  const primaryRouteTrain = allAvailableTrains[0];
+  const singleMonitoredTrain = radar?.monitoredTrains?.find((t) => t.trainNumber === foundSeatInfo.trainNumber) || radar?.monitoredTrains?.[0];
+
+  const baseClass = radar ? radar.travelClass : watch!.travelClass;
+  const resolvedClassCandidate =
+    (foundSeatInfo.travelClass && foundSeatInfo.travelClass !== 'ANY' && foundSeatInfo.travelClass !== 'ALL'
+      ? foundSeatInfo.travelClass
+      : undefined) ||
+    (allAvailableTrains.length === 1 ? primaryRouteTrain?.travelClass : undefined) ||
+    (!isRouteRadar ? singleMonitoredTrain?.matchedClass : undefined) ||
+    baseClass;
+  const travelClass = resolvedClassCandidate as TrainClass;
+  const quota = (radar ? radar.quota : watch!.quota) as QuotaType;
+
+  const displayTrainNumber =
+    (foundSeatInfo.trainNumber && foundSeatInfo.trainNumber !== 'ALL' ? foundSeatInfo.trainNumber : '') ||
+    primaryRouteTrain?.trainNumber ||
+    singleMonitoredTrain?.trainNumber ||
+    radar?.trainNumber ||
+    watch?.trainNumber ||
+    '';
+
+  const displayTrainName =
+    (foundSeatInfo.trainName && !foundSeatInfo.trainName.startsWith('All Trains on Route') ? foundSeatInfo.trainName : '') ||
+    primaryRouteTrain?.trainName ||
+    singleMonitoredTrain?.trainName ||
+    (radar?.trainName && !radar.trainName.startsWith('All Trains on Route') ? radar.trainName : '') ||
+    (watch?.trainName && !watch.trainName.startsWith('All Trains on Route') ? watch.trainName : '') ||
+    (displayTrainNumber ? `Train ${displayTrainNumber}` : 'IRCTC Express');
+
+  const displayDeparture =
+    foundSeatInfo.departureTime || primaryRouteTrain?.departureTime || singleMonitoredTrain?.departureTime || radar?.departureTime || watch?.departureTime;
+  const displayArrival =
+    foundSeatInfo.arrivalTime || primaryRouteTrain?.arrivalTime || singleMonitoredTrain?.arrivalTime;
+  const displayDuration =
+    foundSeatInfo.duration || primaryRouteTrain?.duration || singleMonitoredTrain?.duration;
+  const displayFare =
+    foundSeatInfo.estimatedFare || primaryRouteTrain?.fare || singleMonitoredTrain?.fare;
 
   const classInfo = CLASS_LABELS[travelClass] || { name: travelClass, short: travelClass };
   const quotaInfo = QUOTA_DETAILS[quota] || { name: quota, code: quota };
@@ -80,24 +142,31 @@ export const SeatAvailableModal: React.FC<SeatAvailableModalProps> = ({
     let details = '';
     if (isRouteRadar && allAvailableTrains.length > 0) {
       const trainListText = allAvailableTrains
-        .map((t) => `• Train ${t.trainNumber} ${t.trainName} | Departs: ${t.departureTime || '--'} | Status: ${t.statusText} (${t.seatsCount} seats)`)
+        .map((t) => {
+          const timing = t.departureTime ? `${t.departureTime}${t.arrivalTime && t.arrivalTime !== '--:--' ? ` → ${t.arrivalTime}` : ''}` : '--';
+          const clsText = t.travelClass ? `Class ${t.travelClass}` : `Class ${travelClass}`;
+          const fareText = t.fare ? ` • ₹${t.fare}` : '';
+          return `• ${t.trainNumber} ${t.trainName} (${clsText}${fareText}) | ${timing} | ${t.statusText} (${t.seatsCount} seats)`;
+        })
         .join('\n');
       details = `IRCTC Route Radar Booking Alert:
 Route: ${fromName} (${fromCode}) → ${toName} (${toCode})
 Date: ${journeyDate}
-Class: ${travelClass} (${classInfo.name})
 Quota: ${quota} (${quotaInfo.name})
 Available Trains:
 ${trainListText}
 Book on IRCTC: https://www.irctc.co.in/nget/train-search`;
     } else {
+      const timingLine = displayDeparture
+        ? `\nTiming: ${displayDeparture}${displayArrival && displayArrival !== '--:--' ? ` → ${displayArrival}` : ''}${displayDuration && displayDuration !== '--' ? ` (${displayDuration})` : ''}`
+        : '';
+      const fareLine = displayFare ? `\nFare: ₹${displayFare}` : '';
       details = `IRCTC Booking Details:
-Train: ${foundSeatInfo.trainNumber} - ${foundSeatInfo.trainName}
+Train: ${displayTrainNumber} - ${displayTrainName}${timingLine}
 Route: ${fromName} (${fromCode}) to ${toName} (${toCode})
 Date: ${journeyDate}
 Class: ${travelClass} (${classInfo.name})
-Quota: ${quota} (${quotaInfo.name})
-Passenger: ${watch?.passenger?.name || 'N/A'} (${watch?.passenger?.gender || ''}, DOB: ${watch?.passenger?.dob || ''})
+Quota: ${quota} (${quotaInfo.name})${fareLine}
 Status: ${foundSeatInfo.availabilityCode} (${foundSeatInfo.availableBerths} Berths Available)
 Book on IRCTC: https://www.irctc.co.in/nget/train-search`;
     }
@@ -161,11 +230,13 @@ Book on IRCTC: https://www.irctc.co.in/nget/train-search`;
             </div>
             <div>
               <span className="text-slate-500 text-[10px] uppercase font-bold block">Class</span>
-              <span className="font-bold text-emerald-400 block">{travelClass} ({classInfo.name})</span>
+              <span className="font-bold text-emerald-400 block">
+                {travelClass === 'ANY' ? 'Any Attached Class' : `${travelClass} (${classInfo.name})`}
+              </span>
             </div>
             <div>
               <span className="text-slate-500 text-[10px] uppercase font-bold block">Quota</span>
-              <span className="font-bold text-cyan-400 block">{quota}</span>
+              <span className="font-bold text-cyan-400 block">{quota} ({quotaInfo.name})</span>
             </div>
           </div>
 
@@ -173,38 +244,62 @@ Book on IRCTC: https://www.irctc.co.in/nget/train-search`;
           {isRouteRadar && allAvailableTrains.length > 0 ? (
             <div className="space-y-2.5">
               <div className="flex items-center justify-between text-xs font-bold text-slate-300 px-1">
-                <span>Trains with Available Berths ({allAvailableTrains.length})</span>
+                <span>
+                  {allAvailableTrains.length === 1
+                    ? 'Train with Available Berths'
+                    : `Trains with Available Berths (${allAvailableTrains.length})`}
+                </span>
                 <span className="text-emerald-400 text-[11px] font-mono">🟢 Live Available</span>
               </div>
 
               <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
                 {allAvailableTrains.map((tr) => (
                   <div
-                    key={tr.trainNumber}
-                    className="p-3 rounded-xl bg-slate-950 border border-emerald-500/40 hover:border-emerald-400 transition-all flex items-center justify-between gap-3 shadow-md"
+                    key={`${tr.trainNumber}_${tr.travelClass || ''}`}
+                    className="p-3.5 rounded-xl bg-slate-950 border border-emerald-500/40 hover:border-emerald-400 transition-all flex items-center justify-between gap-3 shadow-md"
                   >
-                    <div className="space-y-0.5 min-w-0">
+                    <div className="space-y-1 min-w-0">
                       <div className="flex items-center space-x-2">
                         <Train className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                        <span className="font-mono font-bold text-xs text-emerald-300">
-                          {tr.trainNumber}
+                        <span className="font-mono font-bold text-xs text-emerald-300 shrink-0">
+                          #{tr.trainNumber}
                         </span>
-                        <span className="text-xs font-bold text-white truncate">
+                        <span className="text-xs sm:text-sm font-extrabold text-white truncate">
                           {tr.trainName}
                         </span>
                       </div>
-                      <div className="text-[11px] text-slate-400 flex items-center space-x-2">
-                        {tr.departureTime && <span>Departs: <strong className="text-slate-200">{tr.departureTime}</strong></span>}
-                        <span>•</span>
-                        <span className="text-emerald-400 font-semibold">{tr.statusText}</span>
+                      <div className="text-[11px] text-slate-300 flex flex-wrap items-center gap-x-2 gap-y-1">
+                        {tr.departureTime && (
+                          <span className="flex items-center space-x-1">
+                            <Clock className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span>
+                              <strong className="text-white">{tr.departureTime}</strong>
+                              {tr.arrivalTime && tr.arrivalTime !== '--:--' ? ` → ${tr.arrivalTime}` : ''}
+                              {tr.duration && tr.duration !== '--' ? ` (${tr.duration})` : ''}
+                            </span>
+                          </span>
+                        )}
+                        {tr.travelClass && (
+                          <span className="px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-500/30 font-mono font-bold text-[10px]">
+                            Class {tr.travelClass}
+                          </span>
+                        )}
+                        {tr.fare && (
+                          <span className="font-mono font-bold text-slate-200">
+                            ₹{tr.fare}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-emerald-400 font-bold">
+                        {tr.statusText} · {tr.seatsCount} berth{tr.seatsCount > 1 ? 's' : ''} vacant
                       </div>
                     </div>
 
                     <a
-                      href="https://www.irctc.co.in/nget/train-search"
+                      href={tr.bookingUrl || 'https://www.irctc.co.in/nget/train-search'}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shrink-0 flex items-center space-x-1 shadow transition-all cursor-pointer"
+                      className="px-3 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shrink-0 flex items-center space-x-1 shadow transition-all cursor-pointer"
                     >
                       <span>Book</span>
                       <ExternalLink className="w-3 h-3" />
@@ -216,20 +311,42 @@ Book on IRCTC: https://www.irctc.co.in/nget/train-search`;
           ) : (
             /* Single Train Card */
             <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
-              <div className="flex items-start justify-between">
-                <div>
-                  <span className="text-xs font-mono font-bold text-emerald-400">
-                    Train #{foundSeatInfo.trainNumber}
-                  </span>
-                  <h3 className="text-lg font-bold text-white">
-                    {foundSeatInfo.trainName}
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center space-x-2">
+                    <Train className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span className="text-xs font-mono font-bold text-emerald-400">
+                      Train #{displayTrainNumber}
+                    </span>
+                  </div>
+                  <h3 className="text-lg font-extrabold text-white leading-snug">
+                    {displayTrainName}
                   </h3>
+                  {(displayDeparture || displayFare) && (
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300 pt-0.5">
+                      {displayDeparture && (
+                        <span className="inline-flex items-center space-x-1 text-slate-300">
+                          <Clock className="w-3.5 h-3.5 text-slate-400" />
+                          <span>
+                            <strong className="text-white">{displayDeparture}</strong>
+                            {displayArrival && displayArrival !== '--:--' ? ` → ${displayArrival}` : ''}
+                            {displayDuration && displayDuration !== '--' ? ` • ${displayDuration}` : ''}
+                          </span>
+                        </span>
+                      )}
+                      {displayFare && (
+                        <span className="px-2 py-0.5 rounded-md bg-slate-900 border border-slate-700 text-slate-200 font-mono font-bold text-[11px]">
+                          Fare: ₹{displayFare}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
-                <div className="text-right">
+                <div className="text-right shrink-0">
                   <span className="inline-block px-3 py-1 rounded-xl bg-emerald-500/20 text-emerald-300 font-extrabold text-sm border border-emerald-500/40 font-mono-numbers">
                     {foundSeatInfo.availabilityCode}
                   </span>
-                  <p className="text-[10px] text-slate-400 mt-0.5">
+                  <p className="text-[10px] text-slate-400 mt-1">
                     {foundSeatInfo.availableBerths} berth{foundSeatInfo.availableBerths > 1 ? 's' : ''} vacant
                   </p>
                 </div>

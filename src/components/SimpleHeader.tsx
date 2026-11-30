@@ -1,6 +1,7 @@
 import React from 'react';
-import { Radio, Volume2, VolumeX, History, HelpCircle, Search, Sun, Moon, Smartphone, Bell, MessageCircle, Lock } from 'lucide-react';
+import { Radio, Volume2, VolumeX, History, HelpCircle, Search, Sun, Moon, Bell, MessageCircle } from 'lucide-react';
 import { NotificationSettings } from '../types';
+import { isInIframe } from '../utils/audioAlert';
 
 interface SimpleHeaderProps {
   currentScreen: 'create' | 'monitoring' | 'history' | 'how_it_works';
@@ -30,6 +31,13 @@ export const SimpleHeader: React.FC<SimpleHeaderProps> = ({
   notificationPermission
 }) => {
   const isDark = theme === 'dark';
+  const canPromptPush =
+    Boolean(onRequestNotificationPermission) &&
+    notificationPermission === 'default' &&
+    typeof window !== 'undefined' &&
+    'Notification' in window &&
+    window.isSecureContext &&
+    !isInIframe();
 
   return (
     <header className="border-b border-blue-100 dark:border-blue-950/80 bg-white/90 dark:bg-black/90 backdrop-blur-md sticky top-0 z-40 transition-colors duration-200">
@@ -111,7 +119,7 @@ export const SimpleHeader: React.FC<SimpleHeaderProps> = ({
           </button>
         </nav>
 
-        {/* Right Tools: SMS Alerts + Dark/Light Mode Toggle + Audio Toggle */}
+        {/* Right Tools: WhatsApp & Email Alerts + Push (when promptable) + Dark/Light Mode Toggle + Audio Toggle */}
         <div className="flex items-center space-x-1.5 sm:space-x-2 shrink-0">
           
           {/* WhatsApp & Email Alert Trigger */}
@@ -130,32 +138,15 @@ export const SimpleHeader: React.FC<SimpleHeaderProps> = ({
             </button>
           )}
 
-          {/* Browser Notification Permission trigger */}
-          {onRequestNotificationPermission && notificationPermission !== 'granted' && (
+          {/* Browser Notification Permission trigger (only when promptable in standalone secure tab) */}
+          {canPromptPush && (
             <button
               onClick={onRequestNotificationPermission}
-              title={
-                notificationPermission === 'denied'
-                  ? 'Notifications are blocked in browser settings. Click to view instructions to unblock.'
-                  : 'Enable instant browser desktop notifications'
-              }
-              className={`hidden lg:flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
-                notificationPermission === 'denied'
-                  ? 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20'
-                  : 'bg-amber-500/10 border-amber-500/30 text-amber-600 dark:text-amber-300 hover:bg-amber-500/20'
-              }`}
+              title="Enable instant browser desktop notifications"
+              className="hidden lg:flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer bg-amber-500/10 border-amber-500/30 text-amber-600 dark:text-amber-300 hover:bg-amber-500/20"
             >
-              {notificationPermission === 'denied' ? (
-                <>
-                  <Lock className="w-3.5 h-3.5 text-rose-500" />
-                  <span>Unblock Alerts</span>
-                </>
-              ) : (
-                <>
-                  <Bell className="w-3.5 h-3.5 animate-bounce" />
-                  <span>Push</span>
-                </>
-              )}
+              <Bell className="w-3.5 h-3.5 animate-bounce" />
+              <span>Push</span>
             </button>
           )}
 

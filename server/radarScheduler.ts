@@ -21,6 +21,7 @@ interface ParsedSeatResult {
   statusCode: string;
   statusText: string;
   seatsCount: number;
+  fare?: number;
   probability?: string;
   isDeparted?: boolean;
 }
@@ -281,17 +282,20 @@ export class RadarScheduler {
     const previousKeys = radar.lastNotifiedState?.availableKeys || [];
 
     // Update monitored train status list
+    const existingMonitored = radar.monitoredTrains?.[0];
     const updatedMonitored: MonitoredTrainStatus[] = [
       {
         trainNumber: trainNo,
-        trainName: radar.trainName || `Train ${trainNo}`,
-        departureTime: radar.departureTime || '18:00',
-        arrivalTime: '--:--',
-        duration: '--',
-        classes: [radar.travelClass],
+        trainName: radar.trainName || existingMonitored?.trainName || `Train ${trainNo}`,
+        departureTime: radar.departureTime || existingMonitored?.departureTime || '18:00',
+        arrivalTime: existingMonitored?.arrivalTime || '--:--',
+        duration: existingMonitored?.duration || '--',
+        classes: existingMonitored?.classes?.length ? existingMonitored.classes : [radar.travelClass],
         lastStatus: result.isCurrAvbl ? 'CURR_AVBL' : (result.isAvailable ? 'AVAILABLE' : (result.isDeparted ? 'DEPARTED' : 'NOT_AVAILABLE')),
         seatsCount: result.seatsCount,
         statusText: result.statusText,
+        matchedClass: radar.travelClass,
+        fare: result.fare,
         lastCheckedAt: nowIso,
         bookingUrl: 'https://www.irctc.co.in/nget/train-search'
       }
@@ -351,13 +355,17 @@ export class RadarScheduler {
 
       const foundInfo = {
         trainNumber: trainNo,
-        trainName: radar.trainName || `Train ${trainNo}`,
+        trainName: radar.trainName || existingMonitored?.trainName || `Train ${trainNo}`,
         availableBerths: result.seatsCount,
         availabilityCode: result.statusText,
         detectedAt: nowIso,
         bookingUrl: 'https://www.irctc.co.in/nget/train-search',
         travelClass: radar.travelClass,
-        quota: radar.quota
+        quota: radar.quota,
+        departureTime: radar.departureTime || existingMonitored?.departureTime,
+        arrivalTime: existingMonitored?.arrivalTime,
+        duration: existingMonitored?.duration,
+        estimatedFare: result.fare
       };
 
       RadarStore.updateRadar(radar.id, {
@@ -618,6 +626,8 @@ export class RadarScheduler {
         lastStatus: statusType,
         seatsCount: bestResult.seatsCount,
         statusText: bestResult.statusText,
+        matchedClass,
+        fare: bestResult.fare,
         lastCheckedAt: nowIso,
         isStale: false,
         bookingUrl: 'https://www.irctc.co.in/nget/train-search'
@@ -628,6 +638,10 @@ export class RadarScheduler {
           trainNumber: trainNo,
           trainName,
           departureTime: train.departureTime,
+          arrivalTime: train.arrivalTime,
+          duration: train.duration,
+          travelClass: matchedClass,
+          fare: bestResult.fare,
           seatsCount: bestResult.seatsCount,
           statusCode: bestResult.statusCode,
           statusText: bestResult.statusText,
@@ -699,8 +713,12 @@ export class RadarScheduler {
         availabilityCode: primaryTrain.statusText,
         detectedAt: nowIso,
         bookingUrl: primaryTrain.bookingUrl || 'https://www.irctc.co.in/nget/train-search',
-        travelClass: radar.travelClass,
+        travelClass: primaryTrain.travelClass || radar.travelClass,
         quota: radar.quota,
+        departureTime: primaryTrain.departureTime,
+        arrivalTime: primaryTrain.arrivalTime,
+        duration: primaryTrain.duration,
+        estimatedFare: primaryTrain.fare,
         allAvailableTrains: availableTrainsList
       };
 
@@ -1029,12 +1047,16 @@ export class RadarScheduler {
       displayStatusText = isCurrAvbl ? `CURR_AVBL ${count}` : (isAvailable ? `Available ${count}` : 'Not Available');
     }
 
+    const rawFare = Number(item.fare || item.Fare);
+    const fare = !isNaN(rawFare) && rawFare > 0 ? Math.round(rawFare) : undefined;
+
     return {
       isAvailable,
       isCurrAvbl,
       statusCode: isCurrAvbl ? 'CURR_AVBL' : (isAvailable ? 'AVAILABLE' : (isDeparted ? 'DEPARTED' : (code || 'REGRET'))),
       statusText: displayStatusText,
       seatsCount: count,
+      fare,
       probability: item.probability || item.prediction || item.predictionDisplayName,
       isDeparted
     };
