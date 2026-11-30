@@ -53,7 +53,7 @@ export const HowItWorksScreen: React.FC<HowItWorksScreenProps> = ({ onStartWatch
   ];
 
   return (
-    <div className="max-w-4xl mx-auto py-6 sm:py-10 px-4 space-y-8 text-slate-100">
+    <div className="max-w-4xl mx-auto py-6 sm:py-10 px-4 space-y-8 text-slate-900 dark:text-slate-100">
       
       {/* Friendly Header */}
       <div className="text-center space-y-2.5">
@@ -419,37 +419,94 @@ export const HowItWorksScreen: React.FC<HowItWorksScreenProps> = ({ onStartWatch
 
       </div>
 
-      {/* 3 Common Questions in Easy Words */}
-      <div className="space-y-3 pt-2">
-        <h3 className="text-sm font-extrabold text-slate-900 dark:text-white uppercase tracking-wider text-center">
-          Frequently Asked Questions
-        </h3>
+      {/* Frequently Asked Questions */}
+      <div className="space-y-4 pt-2">
+        <div className="text-center space-y-1">
+          <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white uppercase tracking-wider flex items-center justify-center space-x-2">
+            <HelpCircle className="w-4 h-4 text-blue-500" />
+            <span>Frequently Asked Questions</span>
+          </h3>
+          <p className="text-xs text-slate-600 dark:text-slate-400">
+            Everything you need to know about Current Booking radars, alerts, and IRCTC charting windows.
+          </p>
+        </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5 shadow-xs">
-            <div className="font-bold text-xs text-blue-600 dark:text-blue-400">
-              What is CURR_AVBL?
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2 shadow-xs">
+            <div className="font-extrabold text-xs sm:text-sm text-blue-600 dark:text-blue-400 flex items-center space-x-2">
+              <Ticket className="w-4 h-4 shrink-0" />
+              <span>What is CURR_AVBL and when does it open?</span>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              When Indian Railways prepares the final chart (~4 hours before departure), all leftover VIP and quota seats are given to general passengers at normal fare.
+              When Indian Railways prepares the final reservation chart—typically <strong>~4 hours before departure</strong> (or around <strong>8:00 PM the night before</strong> for early morning trains)—leftover HQ/VIP quota seats and last-minute cancellations are released under <strong>Current Booking (CURR_AVBL)</strong>.
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+              These are 100% confirmed berths sold at standard ticket fares (no Tatkal extra charge) right up until departure.
             </p>
           </div>
 
-          <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5 shadow-xs">
-            <div className="font-bold text-xs text-emerald-600 dark:text-emerald-400">
-              Do I have to keep the screen open?
+          <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2 shadow-xs">
+            <div className="font-extrabold text-xs sm:text-sm text-emerald-600 dark:text-emerald-400 flex items-center space-x-2">
+              <Radio className="w-4 h-4 shrink-0" />
+              <span>Do I have to keep the screen or browser open?</span>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              No! The radar runs on the server 24/7. It continues monitoring continuously even if you close your browser or turn off your computer.
+              No! Every radar runs <strong>24/7 on the backend server</strong>. Once activated, it keeps querying live IRCTC availability continuously even if you close this tab, lock your phone, or shut down your computer.
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+              You can check your radar card anytime to see the current status and the exact timestamps of the <strong>last 3 server checks</strong>.
             </p>
           </div>
 
-          <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5 shadow-xs">
-            <div className="font-bold text-xs text-teal-600 dark:text-teal-400">
-              How do I get mobile alerts?
+          <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2 shadow-xs">
+            <div className="font-extrabold text-xs sm:text-sm text-teal-600 dark:text-teal-400 flex items-center space-x-2">
+              <MessageCircle className="w-4 h-4 shrink-0" />
+              <span>How do I receive WhatsApp, Email & screen alerts?</span>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              Click the <strong>SMS Alerts</strong> button at the top right of the screen and verify your mobile number. You'll receive instant WhatsApp & SMS notifications.
+              Click the <strong>WhatsApp &amp; Email</strong> button in the top-right header and save your WhatsApp number and/or email address. The second confirmed berths open up, SeatScout dispatches instant notifications across all enabled channels.
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+              Keeping the app open in a standalone browser tab also enables top-right desktop pop-ups and an instant audio chime.
+            </p>
+          </div>
+
+          <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2 shadow-xs">
+            <div className="font-extrabold text-xs sm:text-sm text-indigo-600 dark:text-indigo-400 flex items-center space-x-2">
+              <Train className="w-4 h-4 shrink-0" />
+              <span>Single Class vs. &ldquo;Watch All Classes&rdquo; &amp; Route Radar?</span>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              <strong>Watch SL / 3A / CC</strong> monitors only your chosen coach class (only classes actually attached to that train are shown). Choose <strong>Watch All Classes</strong> to catch openings in any attached coach on that train.
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+              Want maximum odds? Start a <strong>Route Radar</strong> from the search results to watch every train between your stations for that date simultaneously.
+            </p>
+          </div>
+
+          <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2 shadow-xs">
+            <div className="font-extrabold text-xs sm:text-sm text-amber-600 dark:text-amber-400 flex items-center space-x-2">
+              <Bell className="w-4 h-4 shrink-0" />
+              <span>Can I pause radars, run manual checks, or share availability?</span>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              Yes. Inside the <strong>Monitoring Radar</strong> dashboard, you can tap <strong>Check Now</strong> on any radar to query IRCTC immediately, or use <strong>Pause / Pause All</strong> to temporarily suspend checks without deleting your saved radars.
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+              You can also click <strong>Share</strong> on any active radar card to send live train status and booking details via WhatsApp.
+            </p>
+          </div>
+
+          <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2 shadow-xs">
+            <div className="font-extrabold text-xs sm:text-sm text-rose-600 dark:text-rose-400 flex items-center space-x-2">
+              <Smartphone className="w-4 h-4 shrink-0" />
+              <span>Does SeatScout auto-book tickets for me?</span>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              No. SeatScout never asks for your IRCTC password or payment details and never places automated bookings. It acts strictly as an instant seat-detection and alerting assistant.
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+              When seats become available, simply click <strong>Book on IRCTC</strong> in your alert pop-up, WhatsApp message, or email to complete checkout on the official IRCTC portal.
             </p>
           </div>
         </div>
