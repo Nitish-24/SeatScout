@@ -24,7 +24,9 @@ import {
   Share2,
   MessageCircle,
   Copy,
-  Send
+  Send,
+  Download,
+  Image as ImageIcon
 } from 'lucide-react';
 import { ServerRadarJob, MonitoredTrainStatus } from '../types';
 import { RadarApiService } from '../services/radarApiService';
@@ -33,6 +35,7 @@ import { PushNotificationService } from '../services/pushNotification';
 import { POPULAR_STATIONS, CLASS_LABELS, QUOTA_DETAILS } from '../data/trainData';
 import { playSeatAlertSound, sendDesktopNotification, isInIframe } from '../utils/audioAlert';
 import { getCachedStation } from '../services/stationService';
+import { renderRadarShareImageDataUrl, renderRadarShareImageBlob } from '../utils/radarShareImage';
 
 export const getStationDisplayName = (code: string, explicitName?: string): string => {
   if (!code) return explicitName || '';
@@ -1330,6 +1333,16 @@ function buildAvailabilityShareUrl(radar: ServerRadarJob): string {
   return `${origin}/?${params.toString()}`;
 }
 
+function formatShareDate(isoDate: string): string {
+  try {
+    const d = new Date(`${isoDate}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return isoDate;
+    return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  } catch {
+    return isoDate;
+  }
+}
+
 function buildAvailabilityPreviewText(
   radar: ServerRadarJob,
   availabilityUrl: string,
@@ -1339,50 +1352,71 @@ function buildAvailabilityPreviewText(
   const toDisplay = getStationDisplayName(radar.toCode, radar.toName);
   const fromLabel = fromDisplay !== radar.fromCode ? `${fromDisplay} (${radar.fromCode})` : radar.fromCode;
   const toLabel = toDisplay !== radar.toCode ? `${toDisplay} (${radar.toCode})` : radar.toCode;
+  const classLabel = radar.travelClass === 'ANY' ? 'Any Class' : radar.travelClass;
 
-  let availabilitySummary = radar.lastStatusText || 'Monitoring live availability';
+  let statusBlock = `Status: ${radar.lastStatusText || 'Monitoring live availability'}`;
   if (radar.foundSeatInfo) {
     const allAvail = radar.foundSeatInfo.allAvailableTrains || [];
-    if (radar.mode === 'ROUTE' && allAvail.length > 1) {
-      const lines = allAvail
-        .slice(0, 4)
-        .map((t) => `• ${t.trainNumber} ${t.trainName}: ${t.statusText} (${t.seatsCount} seats)`);
-      availabilitySummary = `🚨 ${allAvail.length} trains have seats available:\n${lines.join('\n')}${allAvail.length > 4 ? `\n+${allAvail.length - 4} more` : ''}`;
+    if (radar.mode === 'ROUTE' && allAvail.length > 0) {
+      const trainLines = allAvail.slice(0, 4).map((t, idx) => {
+        const seatWord = t.seatsCount === 1 ? 'seat' : 'seats';
+        const extras: string[] = [];
+        if (t.departureTime && t.departureTime !== '--:--') extras.push(`Dep ${t.departureTime}`);
+        if (t.travelClass) extras.push(`Class ${t.travelClass}`);
+        if (t.fare) extras.push(`Rs. ${t.fare}`);
+        const detailLine = extras.length > 0
+          ? `   ${t.statusText} (${t.seatsCount} ${seatWord}) | ${extras.join(' | ')}`
+          : `   ${t.statusText} (${t.seatsCount} ${seatWord})`;
+        return `${idx + 1}. *${t.trainNumber} ${t.trainName}*\n${detailLine}`;
+      });
+      const moreLine = allAvail.length > 4 ? `\n   +${allAvail.length - 4} more trains open on SeatScout` : '';
+      statusBlock = `*${allAvail.length} ${allAvail.length === 1 ? 'Train' : 'Trains'} With Available Seats:*\n${trainLines.join('\n')}${moreLine}`;
     } else {
-      availabilitySummary = `🚨 ${radar.foundSeatInfo.availabilityCode} (${radar.foundSeatInfo.availableBerths} berths available)`;
+      const f = radar.foundSeatInfo;
+      const berthWord = f.availableBerths === 1 ? 'berth' : 'berths';
+      const extras: string[] = [];
+      if (f.departureTime && f.departureTime !== '--:--') extras.push(`Dep ${f.departureTime}`);
+      if (f.travelClass && f.travelClass !== 'ANY') extras.push(`Class ${f.travelClass}`);
+      if (f.estimatedFare) extras.push(`Rs. ${f.estimatedFare}`);
+      statusBlock = `*Confirmed Seat Available:* ${f.availabilityCode} (${f.availableBerths} ${berthWord})${extras.length > 0 ? `\nDetails: ${extras.join(' | ')}` : ''}`;
     }
   } else if (radar.monitoredTrains && radar.monitoredTrains.length > 0) {
     const availTrains = radar.monitoredTrains.filter(
       (t) => t.lastStatus === 'AVAILABLE' || t.lastStatus === 'CURR_AVBL'
     );
     if (availTrains.length > 0) {
-      availabilitySummary = availTrains
-        .slice(0, 3)
-        .map((t) => `🟢 ${t.trainNumber} ${t.trainName}: ${t.statusText || t.lastStatus}`)
-        .join('\n');
+      const trainLines = availTrains.slice(0, 3).map((t, idx) => {
+        const cnt = t.seatsCount || 0;
+        const seatLabel = cnt > 0 ? ` (${cnt} ${cnt === 1 ? 'seat' : 'seats'})` : '';
+        return `${idx + 1}. *${t.trainNumber} ${t.trainName}*\n   ${t.statusText || t.lastStatus}${seatLabel}`;
+      });
+      statusBlock = `*Available Now:*\n${trainLines.join('\n')}`;
     } else if (radar.mode === 'TRAIN') {
-      availabilitySummary = radar.monitoredTrains[0]?.statusText || availabilitySummary;
+      statusBlock = `Status: ${radar.monitoredTrains[0]?.statusText || radar.lastStatusText || 'Monitoring live availability'}`;
     }
   }
 
   const headerTitle = radar.mode === 'ROUTE'
-    ? '🛤️ *Live Route Availability Alert*'
-    : `🚆 *Live Train Availability: ${radar.trainNumber} ${radar.trainName || ''}*`.trim();
+    ? '*SeatScout — Live Route Seat Alert*'
+    : `*SeatScout — ${radar.trainNumber} ${radar.trainName || 'Train Alert'}*`.trim();
 
   const lines = [
     headerTitle,
-    `📍 Route: ${fromLabel} → ${toLabel}`,
-    `📅 Date: ${radar.journeyDate} | Class: ${radar.travelClass} | Quota: ${radar.quota}`,
-    `📊 Status: ${availabilitySummary}`
+    `Route: ${fromLabel} -> ${toLabel}`,
+    `Date: ${formatShareDate(radar.journeyDate)} | Class: ${classLabel} | Quota: ${radar.quota}`,
+    '',
+    statusBlock
   ];
 
   if (customNote.trim()) {
-    lines.push(`📝 Note: ${customNote.trim()}`);
+    lines.push('', `Note: ${customNote.trim()}`);
   }
 
   lines.push(
-    `🔗 Live Availability Link: ${availabilityUrl}`,
-    `🎫 Book on IRCTC: https://www.irctc.co.in/nget/train-search`
+    '',
+    `*Live Radar & Availability:*\n${availabilityUrl}`,
+    '',
+    `*Book on IRCTC:*\nhttps://www.irctc.co.in/nget/train-search`
   );
 
   return lines.join('\n');
@@ -1413,6 +1447,10 @@ const ShareWhatsappModal: React.FC<ShareWhatsappModalProps> = ({
   const [phone, setPhone] = useState<string>(() => PhoneNotificationClient.getSavedPhone() || '');
   const [customNote, setCustomNote] = useState<string>('');
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
+  const [cardImageDataUrl, setCardImageDataUrl] = useState<string | null>(null);
+  const [isGeneratingCard, setIsGeneratingCard] = useState<boolean>(true);
+  const [copiedImage, setCopiedImage] = useState<boolean>(false);
+  const [imageActionNotice, setImageActionNotice] = useState<string | null>(null);
   const [isSending, setIsSending] = useState<boolean>(false);
   const [metaStatus, setMetaStatus] = useState<{
     isConfigured: boolean;
@@ -1435,7 +1473,31 @@ const ShareWhatsappModal: React.FC<ShareWhatsappModalProps> = ({
 
   useEffect(() => {
     setSendResult(null);
+    setImageActionNotice(null);
   }, [radar.id]);
+
+  // Generate dynamic SeatScout + Radar Share Card PNG whenever radar or note changes
+  useEffect(() => {
+    let cancelled = false;
+    setIsGeneratingCard(true);
+    const timer = setTimeout(() => {
+      renderRadarShareImageDataUrl(radar, customNote)
+        .then((url) => {
+          if (!cancelled) {
+            setCardImageDataUrl(url);
+            setIsGeneratingCard(false);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setIsGeneratingCard(false);
+        });
+    }, 120);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [radar, customNote]);
 
   const availabilityUrl = buildAvailabilityShareUrl(radar);
   const previewMessage = buildAvailabilityPreviewText(radar, availabilityUrl, customNote);
@@ -1449,6 +1511,74 @@ const ShareWhatsappModal: React.FC<ShareWhatsappModalProps> = ({
     } catch (err) {
       console.warn('Clipboard copy failed:', err);
     }
+  };
+
+  const handleDownloadCardImage = async () => {
+    try {
+      const blob = await renderRadarShareImageBlob(radar, customNote);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `seatscout-${radar.fromCode}-${radar.toCode}-${radar.journeyDate}.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setImageActionNotice('SeatScout radar image downloaded! Attach it in WhatsApp along with the alert.');
+    } catch {
+      setImageActionNotice('Could not download image. Try copying or opening WhatsApp directly.');
+    }
+  };
+
+  const handleCopyCardImage = async () => {
+    try {
+      const blob = await renderRadarShareImageBlob(radar, customNote);
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        setCopiedImage(true);
+        setImageActionNotice('SeatScout radar image copied! Paste (Ctrl+V) right into any WhatsApp chat.');
+        setTimeout(() => setCopiedImage(false), 3000);
+      } else {
+        await handleDownloadCardImage();
+      }
+    } catch {
+      await handleDownloadCardImage();
+    }
+  };
+
+  const handleShareImageAndText = async () => {
+    try {
+      const blob = await renderRadarShareImageBlob(radar, customNote);
+      const file = new File(
+        [blob],
+        `seatscout-${radar.fromCode}-${radar.toCode}-${radar.journeyDate}.png`,
+        { type: 'image/png' }
+      );
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: `SeatScout · ${radar.fromCode} -> ${radar.toCode}`,
+          text: previewMessage
+        });
+        return;
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return;
+    }
+
+    // Desktop/iframe fallback: copy card image to clipboard so user can paste, then open WhatsApp
+    try {
+      const blob = await renderRadarShareImageBlob(radar, customNote);
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        setCopiedImage(true);
+        setImageActionNotice('Image copied to clipboard and WhatsApp opened — press Ctrl+V in chat to attach the card.');
+        setTimeout(() => setCopiedImage(false), 3500);
+      }
+    } catch {
+      // ignore clipboard restriction inside iframes
+    }
+    window.open(instantWhatsappUrl, '_blank', 'noopener,noreferrer');
   };
 
   const handleSendViaMetaWhatsapp = async (e: React.FormEvent) => {
@@ -1499,13 +1629,12 @@ const ShareWhatsappModal: React.FC<ShareWhatsappModalProps> = ({
               </h2>
               <div className="flex items-center space-x-2 mt-0.5">
                 {metaStatus?.isConfigured && metaStatus.isLikelyRealToken ? (
-                  <span className="text-[11px] font-bold text-emerald-400 flex items-center space-x-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    <span>Meta WhatsApp Cloud API Ready</span>
+                  <span className="text-[11px] font-bold text-emerald-400">
+                    Meta WhatsApp Cloud API Ready
                   </span>
                 ) : (
-                  <span className="text-[11px] font-semibold text-amber-300">
-                    Meta API Fallback · Direct WhatsApp Share Ready
+                  <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
+                    SeatScout Share Card & Direct WhatsApp Ready
                   </span>
                 )}
               </div>
@@ -1540,7 +1669,7 @@ const ShareWhatsappModal: React.FC<ShareWhatsappModalProps> = ({
               >
                 {allRadars.map((r) => {
                   const title = r.mode === 'ROUTE'
-                    ? `Route: ${r.fromCode} → ${r.toCode}`
+                    ? `Route: ${r.fromCode} -> ${r.toCode}`
                     : `${r.trainNumber} ${r.trainName}`;
                   return (
                     <option key={r.id} value={r.id}>
@@ -1552,36 +1681,81 @@ const ShareWhatsappModal: React.FC<ShareWhatsappModalProps> = ({
             </div>
           )}
 
-          {/* Selected Radar Availability Summary Card */}
-          <div className="p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-extrabold text-white">
-                {radar.mode === 'ROUTE'
-                  ? `${fromName} (${radar.fromCode}) → ${toName} (${radar.toCode})`
-                  : `${radar.trainNumber} ${radar.trainName}`}
-              </span>
-              <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                radar.status === 'SEAT_FOUND'
-                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                  : 'bg-blue-500/15 text-blue-300 border border-blue-500/30'
-              }`}>
-                {radar.status === 'SEAT_FOUND' ? 'SEAT AVAILABLE' : radar.status}
+          {/* SeatScout Branded Radar Share Image Card */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center space-x-1.5">
+                <ImageIcon className="w-3.5 h-3.5 text-blue-500 dark:text-blue-400" />
+                <span>SeatScout Radar Image Card (Included on Share)</span>
+              </label>
+              <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                1200 x 630 PNG
               </span>
             </div>
-            <div className="text-[11px] text-slate-400">
-              {formatDateDisplay(radar.journeyDate)} · {radar.travelClass} · {radar.quota}
+
+            <div className="relative rounded-2xl overflow-hidden border border-slate-700/70 bg-[#030816] aspect-[1200/630] shadow-lg">
+              {cardImageDataUrl ? (
+                <img
+                  src={cardImageDataUrl}
+                  alt={`SeatScout Radar Card for ${fromName} to ${toName}`}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover block"
+                />
+              ) : (
+                <div className="w-full h-full flex flex-col items-center justify-center p-4 text-center space-y-2 bg-gradient-to-br from-[#030816] to-[#0a1a3a]">
+                  <RefreshCw className={`w-5 h-5 text-blue-400 ${isGeneratingCard ? 'animate-spin' : ''}`} />
+                  <span className="text-xs font-semibold text-slate-300">
+                    Rendering SeatScout radar card...
+                  </span>
+                </div>
+              )}
             </div>
-            <div className="text-xs text-emerald-300 font-medium">
-              {radar.foundSeatInfo
-                ? `${radar.foundSeatInfo.availabilityCode} (${radar.foundSeatInfo.availableBerths} berths)`
-                : radar.lastStatusText}
+
+            {/* Image Share / Copy / Download Controls */}
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={handleShareImageAndText}
+                className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white-always font-bold text-[11px] flex items-center justify-center space-x-1.5 transition-all cursor-pointer shadow-sm"
+              >
+                <Share2 className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Share Image</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCopyCardImage}
+                className={`px-3 py-2 rounded-xl border font-bold text-[11px] flex items-center justify-center space-x-1.5 transition-all cursor-pointer ${
+                  copiedImage
+                    ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-slate-800 hover:bg-slate-750 border-slate-700 text-slate-200'
+                }`}
+              >
+                {copiedImage ? <Check className="w-3.5 h-3.5 shrink-0" /> : <Copy className="w-3.5 h-3.5 shrink-0" />}
+                <span className="truncate">{copiedImage ? 'Image Copied' : 'Copy Image'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDownloadCardImage}
+                className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-750 border border-slate-700 text-slate-200 font-bold text-[11px] flex items-center justify-center space-x-1.5 transition-all cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Save PNG</span>
+              </button>
             </div>
+
+            {imageActionNotice && (
+              <p className="text-[11px] text-blue-600 dark:text-blue-400 font-medium px-1">
+                {imageActionNotice}
+              </p>
+            )}
           </div>
 
           {/* Live Availability Link + Copy */}
           <div className="space-y-1.5">
             <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-              Current Train Availability Link
+              Live Radar Link (Includes Image Preview)
             </label>
             <div className="flex items-center space-x-2">
               <input

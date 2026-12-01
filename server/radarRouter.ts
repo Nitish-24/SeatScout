@@ -8,6 +8,7 @@ import { getStationByCodeSync } from './stationService.js';
 import { RadarMetricsStore } from './radarMetricsStore.js';
 import { MetaWhatsappService } from './metaWhatsappService.js';
 import { phoneStore } from './phoneNotificationService.js';
+import { renderRadarSharePngBuffer } from './radarShareImage.js';
 
 export const radarRouter = express.Router();
 
@@ -576,6 +577,70 @@ radarRouter.get('/whatsapp-status', (_req, res) => {
   });
 });
 
+function buildFallbackRadarFromQuery(query: Record<string, any>): RadarJob {
+  const fromCode = String(query.from || 'NDLS').toUpperCase();
+  const toCode = String(query.to || 'CDG').toUpperCase();
+  const mode = String(query.mode || (query.train ? 'TRAIN' : 'ROUTE')).toUpperCase() === 'TRAIN' ? 'TRAIN' : 'ROUTE';
+  const fromStn = getStationByCodeSync(fromCode);
+  const toStn = getStationByCodeSync(toCode);
+  return {
+    id: String(query.radarId || 'preview'),
+    clientId: 'preview',
+    mode,
+    trainNumber: query.train ? String(query.train) : undefined,
+    trainName: query.trainName ? String(query.trainName) : undefined,
+    fromCode,
+    fromName: fromStn?.name || fromCode,
+    toCode,
+    toName: toStn?.name || toCode,
+    journeyDate: String(query.date || new Date().toISOString().split('T')[0]),
+    travelClass: String(query.class || 'ANY'),
+    quota: String(query.quota || 'GN'),
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    status: 'ACTIVE',
+    checkCount: 1,
+    failureCount: 0,
+    lastStatusText: 'Live SeatScout berth monitoring active',
+    monitoredTrains: []
+  };
+}
+
+/**
+ * GET /api/radar/share-image.png
+ * Dynamic PNG card for WhatsApp OpenGraph previews when sharing query-param links
+ */
+radarRouter.get('/share-image.png', (req, res) => {
+  try {
+    const radarId = typeof req.query.radarId === 'string' ? req.query.radarId : '';
+    const radar = (radarId ? RadarStore.getRadarById(radarId) : undefined) || buildFallbackRadarFromQuery(req.query);
+    const pngBuffer = renderRadarSharePngBuffer(radar);
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    return res.send(pngBuffer);
+  } catch (err) {
+    console.error('[RadarAPI] Error rendering fallback share-image.png:', err);
+    return res.status(500).send('Unable to render image');
+  }
+});
+
+/**
+ * GET /api/radar/:id/share-image.png
+ * Dynamic PNG card embedding SeatScout branding + live radar details for WhatsApp link previews
+ */
+radarRouter.get('/:id/share-image.png', (req, res) => {
+  try {
+    const radar = RadarStore.getRadarById(req.params.id) || buildFallbackRadarFromQuery({ ...req.query, radarId: req.params.id });
+    const pngBuffer = renderRadarSharePngBuffer(radar);
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=30');
+    return res.send(pngBuffer);
+  } catch (err) {
+    console.error('[RadarAPI] Error rendering radar share-image.png:', err);
+    return res.status(500).send('Unable to render image');
+  }
+});
+
 /**
  * POST /api/radar/:id/share/whatsapp
  * Build and share current train availability link via configured Meta WhatsApp integration
@@ -599,50 +664,80 @@ radarRouter.post('/:id/share/whatsapp', async (req, res) => {
       ? `${radar.toName} (${radar.toCode})`
       : radar.toCode;
 
-    // Build real-time availability summary from current radar state
-    let availabilitySummary = radar.lastStatusText || 'Monitoring live availability';
+    const formatPrettyDate = (isoDate: string) => {
+      try {
+        const d = new Date(`${isoDate}T00:00:00`);
+        if (Number.isNaN(d.getTime())) return isoDate;
+        return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+      } catch {
+        return isoDate;
+      }
+    };
+
+    const classLabel = radar.travelClass === 'ANY' ? 'Any Class' : radar.travelClass;
+
+    // Build clean, human-readable availability summary without fragile emojis
+    let statusBlock = `Status: ${radar.lastStatusText || 'Monitoring live availability'}`;
     if (radar.foundSeatInfo) {
       const allAvail = radar.foundSeatInfo.allAvailableTrains || [];
-      if (radar.mode === 'ROUTE' && allAvail.length > 1) {
-        const lines = allAvail
-          .slice(0, 4)
-          .map((t) => `• ${t.trainNumber} ${t.trainName}: ${t.statusText} (${t.seatsCount} seats)`);
-        availabilitySummary = `🚨 ${allAvail.length} trains have seats available:\n${lines.join('\n')}${allAvail.length > 4 ? `\n+${allAvail.length - 4} more` : ''}`;
+      if (radar.mode === 'ROUTE' && allAvail.length > 0) {
+        const trainLines = allAvail.slice(0, 4).map((t, idx) => {
+          const seatWord = t.seatsCount === 1 ? 'seat' : 'seats';
+          const extras: string[] = [];
+          if (t.departureTime && t.departureTime !== '--:--') extras.push(`Dep ${t.departureTime}`);
+          if (t.travelClass) extras.push(`Class ${t.travelClass}`);
+          if (t.fare) extras.push(`Rs. ${t.fare}`);
+          const detailLine = extras.length > 0 ? `   ${t.statusText} (${t.seatsCount} ${seatWord}) | ${extras.join(' | ')}` : `   ${t.statusText} (${t.seatsCount} ${seatWord})`;
+          return `${idx + 1}. *${t.trainNumber} ${t.trainName}*\n${detailLine}`;
+        });
+        const moreLine = allAvail.length > 4 ? `\n   +${allAvail.length - 4} more trains open on SeatScout` : '';
+        statusBlock = `*${allAvail.length} ${allAvail.length === 1 ? 'Train' : 'Trains'} With Available Seats:*\n${trainLines.join('\n')}${moreLine}`;
       } else {
-        availabilitySummary = `🚨 ${radar.foundSeatInfo.availabilityCode} (${radar.foundSeatInfo.availableBerths} berths available)`;
+        const f = radar.foundSeatInfo;
+        const berthWord = f.availableBerths === 1 ? 'berth' : 'berths';
+        const extras: string[] = [];
+        if (f.departureTime && f.departureTime !== '--:--') extras.push(`Dep ${f.departureTime}`);
+        if (f.travelClass && f.travelClass !== 'ANY') extras.push(`Class ${f.travelClass}`);
+        if (f.estimatedFare) extras.push(`Rs. ${f.estimatedFare}`);
+        statusBlock = `*Confirmed Seat Available:* ${f.availabilityCode} (${f.availableBerths} ${berthWord})${extras.length > 0 ? `\nDetails: ${extras.join(' | ')}` : ''}`;
       }
     } else if (radar.monitoredTrains && radar.monitoredTrains.length > 0) {
       const availTrains = radar.monitoredTrains.filter(
         (t) => t.lastStatus === 'AVAILABLE' || t.lastStatus === 'CURR_AVBL'
       );
       if (availTrains.length > 0) {
-        availabilitySummary = availTrains
-          .slice(0, 3)
-          .map((t) => `🟢 ${t.trainNumber} ${t.trainName}: ${t.statusText || t.lastStatus}`)
-          .join('\n');
+        const trainLines = availTrains.slice(0, 3).map((t, idx) => {
+          const cnt = t.seatsCount || 0;
+          const seatLabel = cnt > 0 ? ` (${cnt} ${cnt === 1 ? 'seat' : 'seats'})` : '';
+          return `${idx + 1}. *${t.trainNumber} ${t.trainName}*\n   ${t.statusText || t.lastStatus}${seatLabel}`;
+        });
+        statusBlock = `*Available Now:*\n${trainLines.join('\n')}`;
       } else if (radar.mode === 'TRAIN') {
-        availabilitySummary = radar.monitoredTrains[0]?.statusText || availabilitySummary;
+        statusBlock = `Status: ${radar.monitoredTrains[0]?.statusText || radar.lastStatusText || 'Monitoring live availability'}`;
       }
     }
 
     const headerTitle = radar.mode === 'ROUTE'
-      ? `🛤️ *Live Route Availability Alert*`
-      : `🚆 *Live Train Availability: ${radar.trainNumber} ${radar.trainName || ''}*`.trim();
+      ? '*SeatScout — Live Route Seat Alert*'
+      : `*SeatScout — ${radar.trainNumber} ${radar.trainName || 'Train Alert'}*`.trim();
 
     const messageLines = [
       headerTitle,
-      `📍 Route: ${fromLabel} → ${toLabel}`,
-      `📅 Date: ${radar.journeyDate} | Class: ${radar.travelClass} | Quota: ${radar.quota}`,
-      `📊 Status: ${availabilitySummary}`
+      `Route: ${fromLabel} -> ${toLabel}`,
+      `Date: ${formatPrettyDate(radar.journeyDate)} | Class: ${classLabel} | Quota: ${radar.quota}`,
+      '',
+      statusBlock
     ];
 
     if (customNote && typeof customNote === 'string' && customNote.trim()) {
-      messageLines.push(`📝 Note: ${customNote.trim()}`);
+      messageLines.push('', `Note: ${customNote.trim()}`);
     }
 
     messageLines.push(
-      `🔗 Live Availability Link: ${liveLink}`,
-      `🎫 Book on IRCTC: https://www.irctc.co.in/nget/train-search`
+      '',
+      `*Live Radar & Availability:*\n${liveLink}`,
+      '',
+      `*Book on IRCTC:*\nhttps://www.irctc.co.in/nget/train-search`
     );
 
     const messageText = messageLines.join('\n');

@@ -1,4 +1,5 @@
 import express from 'express';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
@@ -9,6 +10,7 @@ import {
   formatDateForIRCTC
 } from './server/realIrctcService.js';
 import { radarRouter } from './server/radarRouter.js';
+import { RadarStore } from './server/radarStore.js';
 import { phoneNotificationRouter } from './server/phoneNotificationRouter.js';
 import { emailNotificationRouter } from './server/emailNotificationRouter.js';
 import { RadarScheduler } from './server/radarScheduler.js';
@@ -579,6 +581,76 @@ app.get('/api/trains/livestatus', async (req, res) => {
   }
 });
 
+function escapeHtmlAttr(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function injectRadarOpenGraphMeta(html: string, req: express.Request): string {
+  const radarId = typeof req.query.radarId === 'string' ? req.query.radarId : '';
+  const fromParam = typeof req.query.from === 'string' ? req.query.from.toUpperCase() : '';
+  const toParam = typeof req.query.to === 'string' ? req.query.to.toUpperCase() : '';
+
+  const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'https';
+  const host = req.get('host') || 'localhost:3000';
+  const origin = `${proto.split(',')[0].trim()}://${host}`;
+
+  if (!radarId && (!fromParam || !toParam)) {
+    const defaultOgImage = `${origin}/api/radar/share-image.png`;
+    return html.replace(
+      '</head>',
+      `  <meta property="og:image" content="${escapeHtmlAttr(defaultOgImage)}" />\n    <meta name="twitter:image" content="${escapeHtmlAttr(defaultOgImage)}" />\n  </head>`
+    );
+  }
+
+  const radar = radarId ? RadarStore.getRadarById(radarId) : undefined;
+  const fromCode = radar?.fromCode || fromParam || 'NDLS';
+  const toCode = radar?.toCode || toParam || 'CDG';
+  const journeyDate = radar?.journeyDate || (typeof req.query.date === 'string' ? req.query.date : '');
+  const travelClass = radar?.travelClass || (typeof req.query.class === 'string' ? req.query.class : 'ANY');
+  const quota = radar?.quota || (typeof req.query.quota === 'string' ? req.query.quota : 'GN');
+
+  const ogTitle = radar
+    ? (radar.mode === 'ROUTE'
+      ? `SeatScout · ${fromCode} -> ${toCode} Live Seat Radar`
+      : `SeatScout · ${radar.trainNumber} ${radar.trainName || ''} (${fromCode} -> ${toCode})`)
+    : `SeatScout · ${fromCode} -> ${toCode} Live Seat Radar`;
+
+  let ogDesc = `Live IRCTC berth availability on ${fromCode} to ${toCode}${journeyDate ? ` (${journeyDate})` : ''} · Class ${travelClass} · Quota ${quota}.`;
+  if (radar?.foundSeatInfo) {
+    const availCount = radar.foundSeatInfo.allAvailableTrains?.length || 0;
+    ogDesc = availCount > 1
+      ? `${availCount} trains currently have open seats on ${fromCode} -> ${toCode} (${journeyDate}). Check live radar and book on IRCTC.`
+      : `${radar.foundSeatInfo.trainNumber} ${radar.foundSeatInfo.trainName}: ${radar.foundSeatInfo.availabilityCode} (${radar.foundSeatInfo.availableBerths} berths available).`;
+  }
+
+  const imageUrl = radar
+    ? `${origin}/api/radar/${encodeURIComponent(radar.id)}/share-image.png`
+    : `${origin}/api/radar/share-image.png?${new URLSearchParams({
+        from: fromCode,
+        to: toCode,
+        date: journeyDate,
+        class: travelClass,
+        quota,
+        ...(typeof req.query.train === 'string' ? { train: req.query.train } : {}),
+        ...(typeof req.query.mode === 'string' ? { mode: req.query.mode } : {})
+      }).toString()}`;
+
+  let updated = html
+    .replace(/<title>[^<]*<\/title>/i, `<title>${escapeHtmlAttr(ogTitle)}</title>`)
+    .replace(/<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i, `<meta property="og:title" content="${escapeHtmlAttr(ogTitle)}" />`)
+    .replace(/<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i, `<meta property="og:description" content="${escapeHtmlAttr(ogDesc)}" />`);
+
+  updated = updated.replace(
+    '</head>',
+    `  <meta property="og:image" content="${escapeHtmlAttr(imageUrl)}" />\n    <meta property="og:image:width" content="1200" />\n    <meta property="og:image:height" content="630" />\n    <meta name="twitter:image" content="${escapeHtmlAttr(imageUrl)}" />\n  </head>`
+  );
+  return updated;
+}
+
 // Vite middleware in dev or static files in production
 async function start() {
   if (process.env.NODE_ENV !== 'production') {
@@ -586,12 +658,33 @@ async function start() {
       server: { middlewareMode: true },
       appType: 'spa'
     });
+
+    // Inject dynamic OpenGraph tags on shared radar page requests before Vite SPA fallback
+    app.get('/', async (req, res, next) => {
+      if (!req.query.radarId && !req.query.from) return next();
+      try {
+        const rawHtml = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf-8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+        const withOg = injectRadarOpenGraphMeta(transformed, req);
+        return res.status(200).set({ 'Content-Type': 'text/html' }).end(withOg);
+      } catch (err) {
+        return next(err);
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    app.use(express.static(distPath, { index: false }));
+    app.get('*', (req, res) => {
+      const indexPath = path.join(distPath, 'index.html');
+      try {
+        const rawHtml = fs.readFileSync(indexPath, 'utf-8');
+        const withOg = injectRadarOpenGraphMeta(rawHtml, req);
+        return res.status(200).set({ 'Content-Type': 'text/html' }).end(withOg);
+      } catch {
+        return res.sendFile(indexPath);
+      }
     });
   }
 

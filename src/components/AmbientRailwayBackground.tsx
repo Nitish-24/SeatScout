@@ -174,17 +174,8 @@ export const AmbientRailwayBackground: React.FC = () => {
         style={{ transform: 'translate3d(calc(50vw - 210px), calc(30vh - 210px), 0)' }}
       />
 
-      {/* Corridor 1 (Upper Track — Left to Right) */}
-      <div className="absolute inset-x-0 top-[20%] h-6">
-        <div className="absolute inset-x-0 top-[15px] h-px ambient-rail-hairline" />
-        <div className="absolute inset-x-0 top-[14px] h-[3px] ambient-track-line" />
-        <div className="ambient-train-ltr-slow text-blue-700 dark:text-blue-400">
-          <AmbientTrainSilhouetteLtr variant="express" />
-        </div>
-      </div>
-
-      {/* Corridor 2 (Middle Track — Right to Left) */}
-      <div className="absolute inset-x-0 top-[56%] h-6">
+      {/* Corridor 1 (Lower-Mid Track — Right to Left, below hero crossing stage) */}
+      <div className="absolute inset-x-0 top-[62%] h-6">
         <div className="absolute inset-x-0 top-[15px] h-px ambient-rail-hairline" />
         <div className="absolute inset-x-0 top-[14px] h-[3px] ambient-track-line" />
         <div className="ambient-train-rtl-slow text-emerald-700 dark:text-sky-400">
@@ -192,8 +183,8 @@ export const AmbientRailwayBackground: React.FC = () => {
         </div>
       </div>
 
-      {/* Corridor 3 (Lower Track — Left to Right) */}
-      <div className="absolute inset-x-0 top-[85%] h-6">
+      {/* Corridor 2 (Lower Track — Left to Right) */}
+      <div className="absolute inset-x-0 top-[86%] h-6">
         <div className="absolute inset-x-0 top-[15px] h-px ambient-rail-hairline" />
         <div className="absolute inset-x-0 top-[14px] h-[3px] ambient-track-line" />
         <div className="ambient-train-ltr-fast text-blue-800 dark:text-blue-300">

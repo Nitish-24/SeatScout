@@ -792,12 +792,14 @@ html.dark .seat-text-departed {
 
 /* Stage and popup light/dark color isolation (unaffected by global !important overrides) */
 .hero-rail-stage {
-  background: radial-gradient(ellipse at 50% 50%, rgba(29, 78, 216, 0.08) 0%, rgba(248, 250, 252, 0.92) 72%);
+  background-color: #f8faff;
+  background-image: radial-gradient(ellipse at 50% 50%, rgba(29, 78, 216, 0.08) 0%, #f8fafc 74%);
   border: 1px solid #dbeafe;
 }
 
 html.dark .hero-rail-stage {
-  background: radial-gradient(ellipse at 50% 50%, rgba(37, 99, 235, 0.16) 0%, rgba(3, 7, 18, 0.94) 72%);
+  background-color: #030712;
+  background-image: radial-gradient(ellipse at 50% 50%, rgba(37, 99, 235, 0.16) 0%, #030712 74%);
   border: 1px solid rgba(37, 99, 235, 0.28);
 }
 
