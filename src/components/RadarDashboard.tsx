@@ -53,6 +53,12 @@ export const getStationDisplayName = (code: string, explicitName?: string): stri
 
 interface RadarDashboardProps {
   radars: ServerRadarJob[];
+  sharedRadar?: ServerRadarJob | null;
+  isLoadingSharedRadar?: boolean;
+  isTrackingSharedRadar?: boolean;
+  onRefreshSharedRadar?: (radar: ServerRadarJob) => void;
+  onTrackSharedRadar?: (radar: ServerRadarJob) => void;
+  onDismissSharedRadar?: () => void;
   onRefreshRadars: () => void;
   onNavigateToSearch: () => void;
   soundEnabled?: boolean;
@@ -68,6 +74,12 @@ interface RadarDashboardProps {
 
 export const RadarDashboard: React.FC<RadarDashboardProps> = ({
   radars,
+  sharedRadar = null,
+  isLoadingSharedRadar = false,
+  isTrackingSharedRadar = false,
+  onRefreshSharedRadar,
+  onTrackSharedRadar,
+  onDismissSharedRadar,
   onRefreshRadars,
   onNavigateToSearch,
   soundEnabled = true,
@@ -204,6 +216,13 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
 
   const activeRadars = radars.filter((r) => r.status === 'ACTIVE' || r.status === 'PAUSED' || r.status === 'SEAT_FOUND');
   const historyRadars = radars.filter((r) => r.status === 'STOPPED' || r.status === 'EXPIRED');
+
+  // If opened via a universal shared link from another device, show sharedRadar unless already in local radars
+  const displaySharedRadar =
+    sharedRadar && !radars.some((r) => r.id === sharedRadar.id)
+      ? sharedRadar
+      : null;
+  const allShareableRadars = displaySharedRadar ? [displaySharedRadar, ...radars] : radars;
 
   // Actively polling radars that are currently consuming bandwidth (status ACTIVE or SEAT_FOUND)
   const activelyRunningRadars = activeRadars.filter(
@@ -402,11 +421,12 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
             </button>
           )}
 
-          {radars.length > 0 && (
+          {allShareableRadars.length > 0 && (
             <button
               type="button"
               onClick={() => {
                 const preferred =
+                  displaySharedRadar ||
                   radars.find((r) => r.status === 'SEAT_FOUND') ||
                   activeRadars[0] ||
                   radars[0];
@@ -592,7 +612,44 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
       {/* ACTIVE RADARS TAB CONTENT */}
       {activeTab === 'ACTIVE' && (
         <div className="space-y-4">
-          {activeRadars.length === 0 ? (
+          {/* Shared Radar resolved from Universal Deep-Link */}
+          {displaySharedRadar && (
+            <RadarCard
+              key={`shared-${displaySharedRadar.id}`}
+              radar={displaySharedRadar}
+              isHighlighted={true}
+              isScanning={isLoadingSharedRadar}
+              isSharedPreview={true}
+              isTrackingShared={isTrackingSharedRadar}
+              onTrackShared={onTrackSharedRadar ? () => onTrackSharedRadar(displaySharedRadar) : undefined}
+              onDismissShared={onDismissSharedRadar}
+              onViewTrains={() => setViewTrainsModalRadar(displaySharedRadar)}
+              onTogglePause={() => {}}
+              onStop={() => {}}
+              onForceScan={() => {
+                if (onRefreshSharedRadar) {
+                  onRefreshSharedRadar(displaySharedRadar);
+                } else {
+                  handleForceScan(displaySharedRadar.id);
+                }
+              }}
+              onDelete={() => {}}
+              onShare={() => setShareModalRadar(displaySharedRadar)}
+              onOpenAlertModal={onOpenAlertModal ? () => onOpenAlertModal(displaySharedRadar) : undefined}
+            />
+          )}
+
+          {isLoadingSharedRadar && !displaySharedRadar && activeRadars.length === 0 ? (
+            <div className="text-center py-16 bg-slate-900/60 border border-slate-800 rounded-3xl p-8 space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-blue-500/10 border border-blue-500/30 flex items-center justify-center mx-auto text-blue-400">
+                <RefreshCw className="w-6 h-6 animate-spin" />
+              </div>
+              <h3 className="text-base font-bold text-white">Loading Shared SeatScout Radar...</h3>
+              <p className="text-xs text-slate-400 max-w-sm mx-auto">
+                Fetching live IRCTC berth availability and route status for this shared link.
+              </p>
+            </div>
+          ) : activeRadars.length === 0 && !displaySharedRadar ? (
             <div className="text-center py-16 bg-slate-900/60 border border-slate-800 rounded-3xl p-8 space-y-4">
               <div className="w-12 h-12 rounded-2xl bg-slate-800 flex items-center justify-center mx-auto text-slate-500">
                 <Radio className="w-6 h-6" />
@@ -788,7 +845,11 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
           radar={viewTrainsModalRadar}
           onClose={() => setViewTrainsModalRadar(null)}
           onRefresh={() => {
-            handleForceScan(viewTrainsModalRadar.id);
+            if (displaySharedRadar && viewTrainsModalRadar.id === displaySharedRadar.id && onRefreshSharedRadar) {
+              onRefreshSharedRadar(displaySharedRadar);
+            } else {
+              handleForceScan(viewTrainsModalRadar.id);
+            }
           }}
         />
       )}
@@ -797,7 +858,7 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
       {shareModalRadar && (
         <ShareWhatsappModal
           radar={shareModalRadar}
-          allRadars={radars}
+          allRadars={allShareableRadars}
           onSelectRadar={(selected) => setShareModalRadar(selected)}
           onClose={() => setShareModalRadar(null)}
         />
@@ -812,6 +873,10 @@ interface RadarCardProps {
   isHighlighted?: boolean;
   isScanning?: boolean;
   isSelected?: boolean;
+  isSharedPreview?: boolean;
+  isTrackingShared?: boolean;
+  onTrackShared?: () => void;
+  onDismissShared?: () => void;
   onToggleSelect?: () => void;
   onViewTrains: () => void;
   onTogglePause: () => void;
@@ -827,6 +892,10 @@ const RadarCard: React.FC<RadarCardProps> = ({
   isHighlighted,
   isScanning,
   isSelected = false,
+  isSharedPreview = false,
+  isTrackingShared = false,
+  onTrackShared,
+  onDismissShared,
   onToggleSelect,
   onViewTrains,
   onTogglePause,
@@ -884,8 +953,8 @@ const RadarCard: React.FC<RadarCardProps> = ({
           : 'bg-slate-950/40 border-slate-800 text-slate-300'
       }`}>
         <div className="flex items-center space-x-2.5">
-          {/* Checkbox for batch select */}
-          {onToggleSelect && (
+          {/* Checkbox for batch select (hidden on cross-device shared preview) */}
+          {!isSharedPreview && onToggleSelect && (
             <button
               type="button"
               onClick={(e) => {
@@ -901,6 +970,12 @@ const RadarCard: React.FC<RadarCardProps> = ({
             >
               <Check className="w-3.5 h-3.5 stroke-[3]" />
             </button>
+          )}
+
+          {isSharedPreview && (
+            <span className="px-2 py-0.5 rounded-md bg-blue-500/10 dark:bg-blue-500/15 border border-blue-500/35 text-blue-700 dark:text-blue-300 text-[10px] font-bold uppercase tracking-wider">
+              Shared Link
+            </span>
           )}
 
           <span className="text-xs font-extrabold uppercase tracking-wider flex items-center space-x-1.5">
@@ -1111,44 +1186,72 @@ const RadarCard: React.FC<RadarCardProps> = ({
           </div>
 
           <div className="flex items-center space-x-2">
-            {/* Pause / Resume */}
-            <button
-              type="button"
-              onClick={onTogglePause}
-              className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-300 text-xs font-semibold flex items-center space-x-1.5 transition-colors cursor-pointer"
-            >
-              {isPaused ? (
-                <>
-                  <Play className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Resume</span>
-                </>
-              ) : (
-                <>
-                  <Pause className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Pause</span>
-                </>
-              )}
-            </button>
+            {isSharedPreview ? (
+              <>
+                {onTrackShared && (
+                  <button
+                    type="button"
+                    onClick={onTrackShared}
+                    disabled={isTrackingShared}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black flex items-center space-x-1.5 transition-all shadow-md cursor-pointer disabled:opacity-50"
+                  >
+                    <Radio className="w-3.5 h-3.5" />
+                    <span>{isTrackingShared ? 'Saving...' : 'Track on This Device'}</span>
+                  </button>
+                )}
+                {onDismissShared && (
+                  <button
+                    type="button"
+                    onClick={onDismissShared}
+                    className="p-2 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-400 hover:text-white transition-colors cursor-pointer"
+                    title="Close shared preview"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                {/* Pause / Resume */}
+                <button
+                  type="button"
+                  onClick={onTogglePause}
+                  className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-300 text-xs font-semibold flex items-center space-x-1.5 transition-colors cursor-pointer"
+                >
+                  {isPaused ? (
+                    <>
+                      <Play className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Resume</span>
+                    </>
+                  ) : (
+                    <>
+                      <Pause className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Pause</span>
+                    </>
+                  )}
+                </button>
 
-            {/* Stop Radar */}
-            <button
-              type="button"
-              onClick={onStop}
-              className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-300 text-xs font-semibold flex items-center space-x-1.5 transition-colors cursor-pointer"
-            >
-              <Square className="w-3.5 h-3.5 text-amber-400 fill-amber-400" />
-              <span>Stop</span>
-            </button>
+                {/* Stop Radar */}
+                <button
+                  type="button"
+                  onClick={onStop}
+                  className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-300 text-xs font-semibold flex items-center space-x-1.5 transition-colors cursor-pointer"
+                >
+                  <Square className="w-3.5 h-3.5 text-amber-400 fill-amber-400" />
+                  <span>Stop</span>
+                </button>
 
-            {/* Delete Radar */}
-            <button
-              type="button"
-              onClick={onDelete}
-              className="p-2 rounded-xl bg-slate-800 hover:bg-rose-950 hover:text-rose-400 text-slate-400 transition-colors cursor-pointer"
-              title="Delete radar permanently"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
+                {/* Delete Radar */}
+                <button
+                  type="button"
+                  onClick={onDelete}
+                  className="p-2 rounded-xl bg-slate-800 hover:bg-rose-950 hover:text-rose-400 text-slate-400 transition-colors cursor-pointer"
+                  title="Delete radar permanently"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -1177,8 +1280,14 @@ const ViewTrainsModal: React.FC<ViewTrainsModalProps> = ({ radar, onClose, onRef
   const loadLatest = async () => {
     setIsLoading(true);
     try {
-      const res = await RadarApiService.getRadarTrains(radar.id);
-      if (res.monitoredTrains) {
+      const res = await RadarApiService.getRadarTrains(radar.id, {
+        from: radar.fromCode,
+        to: radar.toCode,
+        date: radar.journeyDate,
+        travelClass: radar.travelClass,
+        quota: radar.quota
+      });
+      if (res.monitoredTrains && res.monitoredTrains.length > 0) {
         setTrains(res.monitoredTrains);
       }
     } catch (err) {
@@ -1340,7 +1449,10 @@ function buildAvailabilityPreviewText(
   const fromLabel = fromDisplay !== radar.fromCode ? `${fromDisplay} (${radar.fromCode})` : radar.fromCode;
   const toLabel = toDisplay !== radar.toCode ? `${toDisplay} (${radar.toCode})` : radar.toCode;
   const classLabel = radar.travelClass === 'ANY' ? 'Any Class' : radar.travelClass;
-  const { searchLink, irctcLink } = buildSeatScoutShareLinks(radar);
+
+  const headerTitle = radar.mode === 'TRAIN'
+    ? `*SeatScout — ${radar.trainNumber || ''} ${radar.trainName || 'Train Alert'}*`.replace(/\s+/g, ' ').trim()
+    : '*SeatScout — Live Route Seat Alert*';
 
   let statusBlock = `Status: ${radar.lastStatusText || 'Monitoring live availability'}`;
   if (radar.foundSeatInfo) {
@@ -1385,10 +1497,7 @@ function buildAvailabilityPreviewText(
   }
 
   const lines = [
-    'Hi, from *SeatScout*!',
-    '',
-    availabilityUrl,
-    '',
+    headerTitle,
     `Route: ${fromLabel} -> ${toLabel}`,
     `Date: ${formatShareDate(radar.journeyDate)} | Class: ${classLabel} | Quota: ${radar.quota}`,
     '',
@@ -1401,10 +1510,11 @@ function buildAvailabilityPreviewText(
 
   lines.push(
     '',
-    '*Quick Links:*',
-    `- Search Trains on SeatScout: ${searchLink}`,
-    `- Open Live Radar: ${availabilityUrl}`,
-    `- Book on IRCTC: ${irctcLink}`
+    '*Live Radar & Availability:*',
+    availabilityUrl,
+    '',
+    '*Book on IRCTC:*',
+    'https://www.irctc.co.in/nget/train-search'
   );
 
   return lines.join('\n');
@@ -1436,6 +1546,7 @@ const ShareWhatsappModal: React.FC<ShareWhatsappModalProps> = ({
   const [customNote, setCustomNote] = useState<string>('');
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
   const [cardImageDataUrl, setCardImageDataUrl] = useState<string | null>(null);
+  const [cardImageBlob, setCardImageBlob] = useState<Blob | null>(null);
   const [isGeneratingCard, setIsGeneratingCard] = useState<boolean>(true);
   const [copiedImage, setCopiedImage] = useState<boolean>(false);
   const [imageActionNotice, setImageActionNotice] = useState<string | null>(null);
@@ -1464,22 +1575,26 @@ const ShareWhatsappModal: React.FC<ShareWhatsappModalProps> = ({
     setImageActionNotice(null);
   }, [radar.id]);
 
-  // Generate dynamic SeatScout + Radar Share Card PNG whenever radar or note changes
+  // Generate dynamic SeatScout + Radar Share Card PNG & Blob whenever radar or note changes
   useEffect(() => {
     let cancelled = false;
     setIsGeneratingCard(true);
     const timer = setTimeout(() => {
-      renderRadarShareImageDataUrl(radar, customNote)
-        .then((url) => {
+      Promise.all([
+        renderRadarShareImageDataUrl(radar, customNote),
+        renderRadarShareImageBlob(radar, customNote)
+      ])
+        .then(([url, blob]) => {
           if (!cancelled) {
             setCardImageDataUrl(url);
+            setCardImageBlob(blob);
             setIsGeneratingCard(false);
           }
         })
         .catch(() => {
           if (!cancelled) setIsGeneratingCard(false);
         });
-    }, 120);
+    }, 80);
 
     return () => {
       cancelled = true;
@@ -1501,17 +1616,21 @@ const ShareWhatsappModal: React.FC<ShareWhatsappModalProps> = ({
     }
   };
 
+  const triggerPngDownload = (blob: Blob) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `seatscout-${radar.fromCode}-${radar.toCode}-${radar.journeyDate}.png`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   const handleDownloadCardImage = async () => {
     try {
-      const blob = await renderRadarShareImageBlob(radar, customNote);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `seatscout-${radar.fromCode}-${radar.toCode}-${radar.journeyDate}.png`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      const blob = cardImageBlob || (await renderRadarShareImageBlob(radar, customNote));
+      triggerPngDownload(blob);
       setImageActionNotice('SeatScout radar image downloaded! Attach it in WhatsApp along with the alert.');
     } catch {
       setImageActionNotice('Could not download image. Try copying or opening WhatsApp directly.');
@@ -1520,8 +1639,12 @@ const ShareWhatsappModal: React.FC<ShareWhatsappModalProps> = ({
 
   const handleCopyCardImage = async () => {
     try {
-      const blob = await renderRadarShareImageBlob(radar, customNote);
+      const blobPromise = cardImageBlob
+        ? Promise.resolve(cardImageBlob)
+        : renderRadarShareImageBlob(radar, customNote);
+
       if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        const blob = await blobPromise;
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
         setCopiedImage(true);
         setImageActionNotice('SeatScout radar image copied! Paste (Ctrl+V) right into any WhatsApp chat.');
@@ -1536,7 +1659,7 @@ const ShareWhatsappModal: React.FC<ShareWhatsappModalProps> = ({
 
   const handleShareImageAndText = async () => {
     try {
-      const blob = await renderRadarShareImageBlob(radar, customNote);
+      const blob = cardImageBlob || (await renderRadarShareImageBlob(radar, customNote));
       const file = new File(
         [blob],
         `seatscout-${radar.fromCode}-${radar.toCode}-${radar.journeyDate}.png`,
@@ -1554,18 +1677,26 @@ const ShareWhatsappModal: React.FC<ShareWhatsappModalProps> = ({
       if (err?.name === 'AbortError') return;
     }
 
-    // Desktop/iframe fallback: copy card image to clipboard so user can paste, then open WhatsApp
+    // Desktop fallback: copy pre-rendered PNG blob immediately (keeping user gesture) & open WhatsApp
+    let copied = false;
     try {
-      const blob = await renderRadarShareImageBlob(radar, customNote);
+      const blob = cardImageBlob || (await renderRadarShareImageBlob(radar, customNote));
       if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        copied = true;
         setCopiedImage(true);
         setImageActionNotice('Image copied to clipboard and WhatsApp opened — press Ctrl+V in chat to attach the card.');
-        setTimeout(() => setCopiedImage(false), 3500);
+        setTimeout(() => setCopiedImage(false), 4000);
       }
     } catch {
-      // ignore clipboard restriction inside iframes
+      copied = false;
     }
+
+    if (!copied && cardImageBlob) {
+      triggerPngDownload(cardImageBlob);
+      setImageActionNotice('Image saved as PNG and WhatsApp opened — attach the downloaded image or wait 2s for the link preview card.');
+    }
+
     window.open(instantWhatsappUrl, '_blank', 'noopener,noreferrer');
   };
 
@@ -1842,6 +1973,11 @@ const ShareWhatsappModal: React.FC<ShareWhatsappModalProps> = ({
                 href={sendResult.whatsappDirectUrl}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => {
+                  if (cardImageBlob && typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+                    navigator.clipboard.write([new ClipboardItem({ 'image/png': cardImageBlob })]).catch(() => {});
+                  }
+                }}
                 className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-colors"
               >
                 <MessageCircle className="w-3.5 h-3.5" />
@@ -1857,6 +1993,11 @@ const ShareWhatsappModal: React.FC<ShareWhatsappModalProps> = ({
               href={instantWhatsappUrl}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => {
+                if (cardImageBlob && typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+                  navigator.clipboard.write([new ClipboardItem({ 'image/png': cardImageBlob })]).catch(() => {});
+                }
+              }}
               className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-750 border border-slate-700 text-emerald-300 font-bold text-xs flex items-center space-x-1.5 transition-all"
             >
               <MessageCircle className="w-3.5 h-3.5" />

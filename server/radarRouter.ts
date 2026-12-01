@@ -2,13 +2,14 @@ import express from 'express';
 import { RadarStore } from './radarStore.js';
 import { PushService } from './pushService.js';
 import { RadarScheduler } from './radarScheduler.js';
-import { RadarJob, RadarMode } from './radarTypes.js';
+import { RadarJob, RadarMode, MonitoredTrainStatus, AvailableTrainAlertItem } from './radarTypes.js';
 import { fetchRealIrctcTrains } from './realIrctcService.js';
 import { getStationByCodeSync } from './stationService.js';
 import { RadarMetricsStore } from './radarMetricsStore.js';
 import { MetaWhatsappService } from './metaWhatsappService.js';
 import { phoneStore } from './phoneNotificationService.js';
 import { renderRadarSharePngBuffer } from './radarShareImage.js';
+import { encodeShortRadarSlug } from './shortLink.js';
 
 export const radarRouter = express.Router();
 
@@ -90,6 +91,518 @@ radarRouter.get('/list', (req, res) => {
     activeCount: list.filter((r) => r.status === 'ACTIVE').length,
     seatFoundCount: list.filter((r) => r.status === 'SEAT_FOUND').length
   });
+});
+
+/**
+ * Short-lived cache for public live lookups & OG share card PNG rendering (45s TTL)
+ */
+const livePublicRadarCache = new Map<string, { radar: RadarJob; expiresAt: number }>();
+
+async function resolveLiveRadarFromQuery(params: {
+  radarId?: string;
+  mode?: string;
+  from: string;
+  to: string;
+  date?: string;
+  travelClass?: string;
+  quota?: string;
+  train?: string;
+}): Promise<RadarJob | null> {
+  const rawFrom = params.from.trim().toUpperCase();
+  const rawTo = params.to.trim().toUpperCase();
+  if (!rawFrom || !rawTo) return null;
+
+  const rawTrain = (params.train || '').trim();
+  const modeParam = (params.mode || '').trim().toUpperCase();
+  const mode: RadarMode = (modeParam === 'TRAIN' || (modeParam !== 'ROUTE' && Boolean(rawTrain))) ? 'TRAIN' : 'ROUTE';
+  const journeyDate = (params.date || '').trim() || new Date().toISOString().split('T')[0];
+  const travelClass = (params.travelClass || '').trim().toUpperCase() || (mode === 'ROUTE' ? 'ANY' : '3A');
+  const quota = (params.quota || '').trim().toUpperCase() || 'GN';
+
+  const cacheKey = `${mode}|${rawFrom}|${rawTo}|${journeyDate}|${travelClass}|${quota}|${rawTrain}`;
+  const cached = livePublicRadarCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.radar;
+  }
+
+  const fromStn = getStationByCodeSync(rawFrom);
+  const toStn = getStationByCodeSync(rawTo);
+  const nowIso = new Date().toISOString();
+
+  let corridorTrains: any[] = [];
+  try {
+    corridorTrains = await fetchRealIrctcTrains(rawFrom, rawTo, journeyDate, quota, false);
+  } catch (err) {
+    console.warn('[RadarAPI] live lookup corridor fetch warning:', err);
+  }
+
+  if (mode === 'TRAIN' && rawTrain) {
+    const matchedCorridor = corridorTrains.find((t) => String(t.trainNumber) === rawTrain);
+    const queryResult = await RadarScheduler.queryTrainAvailabilityWithDeduplication(
+      rawTrain,
+      rawFrom,
+      rawTo,
+      travelClass,
+      quota,
+      journeyDate,
+      false
+    ).catch(() => null);
+
+    const parsed = queryResult?.result;
+    const isAvail = Boolean(parsed?.isAvailable);
+    const resolvedTrainName = matchedCorridor?.trainName || `Train ${rawTrain}`;
+    const depTime = matchedCorridor?.departureTime || '12:00';
+    const arrTime = matchedCorridor?.arrivalTime || '--:--';
+    const dur = matchedCorridor?.duration || '--';
+
+    const monitored: MonitoredTrainStatus[] = [
+      {
+        trainNumber: rawTrain,
+        trainName: resolvedTrainName,
+        departureTime: depTime,
+        arrivalTime: arrTime,
+        duration: dur,
+        classes: matchedCorridor?.classes || [travelClass],
+        lastStatus: parsed?.isCurrAvbl
+          ? 'CURR_AVBL'
+          : (isAvail ? 'AVAILABLE' : (parsed?.isDeparted ? 'DEPARTED' : 'NOT_AVAILABLE')),
+        seatsCount: parsed?.seatsCount || 0,
+        statusText: parsed?.statusText || 'Checking live availability...',
+        matchedClass: travelClass,
+        fare: parsed?.fare,
+        lastCheckedAt: nowIso,
+        bookingUrl: 'https://www.irctc.co.in/nget/train-search'
+      }
+    ];
+
+    const liveRadar: RadarJob = {
+      id: params.radarId || `shared_${rawFrom}_${rawTo}_${rawTrain}`,
+      clientId: 'shared_public',
+      mode: 'TRAIN',
+      trainNumber: rawTrain,
+      trainName: resolvedTrainName,
+      fromCode: rawFrom,
+      fromName: fromStn?.name || rawFrom,
+      toCode: rawTo,
+      toName: toStn?.name || rawTo,
+      journeyDate,
+      travelClass,
+      quota,
+      departureTime: depTime,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      lastCheckedAt: nowIso,
+      status: isAvail ? 'SEAT_FOUND' : 'ACTIVE',
+      checkCount: 1,
+      failureCount: 0,
+      lastStatusText: parsed?.statusText || `Live availability for ${rawTrain}`,
+      monitoredTrains: monitored,
+      foundSeatInfo: isAvail && parsed ? {
+        trainNumber: rawTrain,
+        trainName: resolvedTrainName,
+        availableBerths: parsed.seatsCount || 1,
+        availabilityCode: parsed.statusText,
+        detectedAt: nowIso,
+        bookingUrl: 'https://www.irctc.co.in/nget/train-search',
+        travelClass,
+        quota,
+        departureTime: depTime,
+        arrivalTime: arrTime,
+        duration: dur,
+        estimatedFare: parsed.fare
+      } : undefined
+    };
+
+    livePublicRadarCache.set(cacheKey, { radar: liveRadar, expiresAt: Date.now() + 45_000 });
+    return liveRadar;
+  }
+
+  const monitoredTrains: MonitoredTrainStatus[] = [];
+  const availableTrainsList: AvailableTrainAlertItem[] = [];
+
+  for (const train of corridorTrains) {
+    const trainNo = String(train.trainNumber || '').trim();
+    if (!trainNo || trainNo === 'undefined') continue;
+    const trainName = train.trainName || `Train ${trainNo}`;
+    const classes = train.classes || (travelClass !== 'ANY' && travelClass !== 'ALL' ? [travelClass] : ['3A', 'SL', 'CC', '2S', '2A']);
+
+    let bestResult: ReturnType<typeof RadarScheduler.parseSeatStatus> | null = null;
+    let matchedClass = travelClass;
+
+    if (train.avaiblitycache && Object.keys(train.avaiblitycache).length > 0) {
+      if (travelClass === 'ALL' || travelClass === 'ANY') {
+        for (const [cls, cacheItem] of Object.entries(train.avaiblitycache)) {
+          const parsed = RadarScheduler.parseSeatStatus(cacheItem);
+          if (parsed.isAvailable) {
+            if (!bestResult || (!bestResult.isCurrAvbl && parsed.isCurrAvbl) || (parsed.seatsCount > bestResult.seatsCount)) {
+              bestResult = parsed;
+              matchedClass = cls;
+            }
+          }
+        }
+        if (!bestResult) {
+          const firstItem = Object.values(train.avaiblitycache)[0];
+          bestResult = RadarScheduler.parseSeatStatus(firstItem);
+        }
+      } else {
+        const cacheItem = train.avaiblitycache[travelClass] || Object.values(train.avaiblitycache)[0];
+        if (cacheItem) {
+          bestResult = RadarScheduler.parseSeatStatus(cacheItem);
+        }
+      }
+    }
+
+    const lastStatus: MonitoredTrainStatus['lastStatus'] = bestResult
+      ? (bestResult.isCurrAvbl
+          ? 'CURR_AVBL'
+          : (bestResult.isAvailable ? 'AVAILABLE' : (bestResult.isDeparted ? 'DEPARTED' : 'NOT_AVAILABLE')))
+      : 'CHECKING';
+
+    monitoredTrains.push({
+      trainNumber: trainNo,
+      trainName,
+      departureTime: train.departureTime || '12:00',
+      arrivalTime: train.arrivalTime || '--:--',
+      duration: train.duration || '--',
+      classes,
+      lastStatus,
+      seatsCount: bestResult?.seatsCount || 0,
+      statusText: bestResult?.statusText || 'Checking live status',
+      matchedClass,
+      fare: bestResult?.fare,
+      lastCheckedAt: nowIso,
+      bookingUrl: 'https://www.irctc.co.in/nget/train-search'
+    });
+
+    if (bestResult?.isAvailable) {
+      availableTrainsList.push({
+        trainNumber: trainNo,
+        trainName,
+        departureTime: train.departureTime,
+        arrivalTime: train.arrivalTime,
+        duration: train.duration,
+        travelClass: matchedClass,
+        fare: bestResult.fare,
+        seatsCount: bestResult.seatsCount,
+        statusCode: bestResult.statusCode,
+        statusText: bestResult.statusText,
+        bookingUrl: 'https://www.irctc.co.in/nget/train-search'
+      });
+    }
+  }
+
+  const primary = availableTrainsList[0];
+  const routeRadar: RadarJob = {
+    id: params.radarId || `shared_${rawFrom}_${rawTo}_${journeyDate}`,
+    clientId: 'shared_public',
+    mode: 'ROUTE',
+    fromCode: rawFrom,
+    fromName: fromStn?.name || rawFrom,
+    toCode: rawTo,
+    toName: toStn?.name || rawTo,
+    journeyDate,
+    travelClass,
+    quota,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    lastCheckedAt: nowIso,
+    status: availableTrainsList.length > 0 ? 'SEAT_FOUND' : 'ACTIVE',
+    checkCount: 1,
+    failureCount: 0,
+    lastStatusText: availableTrainsList.length > 0
+      ? `${availableTrainsList.length} train(s) have seats available!`
+      : (monitoredTrains.length > 0
+          ? `Monitoring ${monitoredTrains.length} trains on ${rawFrom} -> ${rawTo}`
+          : `Live SeatScout radar active for ${rawFrom} -> ${rawTo}`),
+    monitoredTrains,
+    foundSeatInfo: primary ? {
+      trainNumber: primary.trainNumber,
+      trainName: primary.trainName,
+      availableBerths: primary.seatsCount,
+      availabilityCode: primary.statusText,
+      detectedAt: nowIso,
+      bookingUrl: 'https://www.irctc.co.in/nget/train-search',
+      travelClass: primary.travelClass || travelClass,
+      quota,
+      departureTime: primary.departureTime,
+      arrivalTime: primary.arrivalTime,
+      duration: primary.duration,
+      estimatedFare: primary.fare,
+      allAvailableTrains: availableTrainsList
+    } : undefined
+  };
+
+  if (monitoredTrains.length > 0) {
+    livePublicRadarCache.set(cacheKey, { radar: routeRadar, expiresAt: Date.now() + 45_000 });
+  }
+  return routeRadar;
+}
+
+/**
+ * GET /api/radar/public-lookup
+ * Universal cross-device radar resolver:
+ * 1) Looks up radarId across all devices (no clientId restriction)
+ * 2) Falls back to live IRCTC lookup using URL route/train params if radarId came from another environment
+ */
+radarRouter.get('/public-lookup', async (req, res) => {
+  try {
+    const radarId = typeof req.query.radarId === 'string' ? req.query.radarId.trim() : '';
+    const existing = radarId ? RadarStore.getRadarById(radarId) : undefined;
+    if (existing) {
+      return res.json({
+        success: true,
+        source: 'radar_store',
+        radar: existing
+      });
+    }
+
+    const rawFrom = typeof req.query.from === 'string' ? req.query.from.trim().toUpperCase() : '';
+    const rawTo = typeof req.query.to === 'string' ? req.query.to.trim().toUpperCase() : '';
+    const rawTrain = typeof req.query.train === 'string'
+      ? req.query.train.trim()
+      : (typeof req.query.trainNumber === 'string' ? req.query.trainNumber.trim() : '');
+
+    if (!rawFrom || !rawTo) {
+      return res.status(404).json({
+        success: false,
+        error: 'Shared radar not found and missing route parameters'
+      });
+    }
+
+    const modeParam = typeof req.query.mode === 'string' ? req.query.mode.trim().toUpperCase() : '';
+    const mode: RadarMode = (modeParam === 'TRAIN' || (modeParam !== 'ROUTE' && Boolean(rawTrain))) ? 'TRAIN' : 'ROUTE';
+    const journeyDate = (typeof req.query.date === 'string' && req.query.date.trim())
+      ? req.query.date.trim()
+      : new Date().toISOString().split('T')[0];
+    const travelClass = (typeof req.query.class === 'string' && req.query.class.trim())
+      ? req.query.class.trim().toUpperCase()
+      : (mode === 'ROUTE' ? 'ANY' : '3A');
+    const quota = (typeof req.query.quota === 'string' && req.query.quota.trim())
+      ? req.query.quota.trim().toUpperCase()
+      : 'GN';
+
+    const fromStn = getStationByCodeSync(rawFrom);
+    const toStn = getStationByCodeSync(rawTo);
+    const nowIso = new Date().toISOString();
+
+    let corridorTrains: any[] = [];
+    try {
+      corridorTrains = await fetchRealIrctcTrains(rawFrom, rawTo, journeyDate, quota, false);
+    } catch (err) {
+      console.warn('[RadarAPI] public-lookup corridor fetch warning:', err);
+    }
+
+    if (mode === 'TRAIN' && rawTrain) {
+      const matchedCorridor = corridorTrains.find((t) => String(t.trainNumber) === rawTrain);
+      const queryResult = await RadarScheduler.queryTrainAvailabilityWithDeduplication(
+        rawTrain,
+        rawFrom,
+        rawTo,
+        travelClass,
+        quota,
+        journeyDate,
+        false
+      ).catch(() => null);
+
+      const parsed = queryResult?.result;
+      const isAvail = Boolean(parsed?.isAvailable);
+      const resolvedTrainName = matchedCorridor?.trainName || `Train ${rawTrain}`;
+      const depTime = matchedCorridor?.departureTime || '12:00';
+      const arrTime = matchedCorridor?.arrivalTime || '--:--';
+      const dur = matchedCorridor?.duration || '--';
+
+      const monitored: MonitoredTrainStatus[] = [
+        {
+          trainNumber: rawTrain,
+          trainName: resolvedTrainName,
+          departureTime: depTime,
+          arrivalTime: arrTime,
+          duration: dur,
+          classes: matchedCorridor?.classes || [travelClass],
+          lastStatus: parsed?.isCurrAvbl
+            ? 'CURR_AVBL'
+            : (isAvail ? 'AVAILABLE' : (parsed?.isDeparted ? 'DEPARTED' : 'NOT_AVAILABLE')),
+          seatsCount: parsed?.seatsCount || 0,
+          statusText: parsed?.statusText || 'Checking live availability...',
+          matchedClass: travelClass,
+          fare: parsed?.fare,
+          lastCheckedAt: nowIso,
+          bookingUrl: 'https://www.irctc.co.in/nget/train-search'
+        }
+      ];
+
+      const liveRadar: RadarJob = {
+        id: radarId || `shared_${rawFrom}_${rawTo}_${rawTrain}`,
+        clientId: 'shared_public',
+        mode: 'TRAIN',
+        trainNumber: rawTrain,
+        trainName: resolvedTrainName,
+        fromCode: rawFrom,
+        fromName: fromStn?.name || rawFrom,
+        toCode: rawTo,
+        toName: toStn?.name || rawTo,
+        journeyDate,
+        travelClass,
+        quota,
+        departureTime: depTime,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        lastCheckedAt: nowIso,
+        status: isAvail ? 'SEAT_FOUND' : 'ACTIVE',
+        checkCount: 1,
+        failureCount: 0,
+        lastStatusText: parsed?.statusText || `Live availability for ${rawTrain}`,
+        monitoredTrains: monitored,
+        foundSeatInfo: isAvail && parsed ? {
+          trainNumber: rawTrain,
+          trainName: resolvedTrainName,
+          availableBerths: parsed.seatsCount || 1,
+          availabilityCode: parsed.statusText,
+          detectedAt: nowIso,
+          bookingUrl: 'https://www.irctc.co.in/nget/train-search',
+          travelClass,
+          quota,
+          departureTime: depTime,
+          arrivalTime: arrTime,
+          duration: dur,
+          estimatedFare: parsed.fare
+        } : undefined
+      };
+
+      return res.json({
+        success: true,
+        source: 'live_lookup',
+        radar: liveRadar
+      });
+    }
+
+    // ROUTE mode live lookup
+    const monitoredTrains: MonitoredTrainStatus[] = [];
+    const availableTrainsList: AvailableTrainAlertItem[] = [];
+
+    for (const train of corridorTrains) {
+      const trainNo = String(train.trainNumber || '').trim();
+      if (!trainNo || trainNo === 'undefined') continue;
+      const trainName = train.trainName || `Train ${trainNo}`;
+      const classes = train.classes || (travelClass !== 'ANY' && travelClass !== 'ALL' ? [travelClass] : ['3A', 'SL', 'CC', '2S', '2A']);
+
+      let bestResult: ReturnType<typeof RadarScheduler.parseSeatStatus> | null = null;
+      let matchedClass = travelClass;
+
+      if (train.avaiblitycache && Object.keys(train.avaiblitycache).length > 0) {
+        if (travelClass === 'ALL' || travelClass === 'ANY') {
+          for (const [cls, cacheItem] of Object.entries(train.avaiblitycache)) {
+            const parsed = RadarScheduler.parseSeatStatus(cacheItem);
+            if (parsed.isAvailable) {
+              if (!bestResult || (!bestResult.isCurrAvbl && parsed.isCurrAvbl) || (parsed.seatsCount > bestResult.seatsCount)) {
+                bestResult = parsed;
+                matchedClass = cls;
+              }
+            }
+          }
+          if (!bestResult) {
+            const firstItem = Object.values(train.avaiblitycache)[0];
+            bestResult = RadarScheduler.parseSeatStatus(firstItem);
+          }
+        } else {
+          const cacheItem = train.avaiblitycache[travelClass] || Object.values(train.avaiblitycache)[0];
+          if (cacheItem) {
+            bestResult = RadarScheduler.parseSeatStatus(cacheItem);
+          }
+        }
+      }
+
+      const lastStatus: MonitoredTrainStatus['lastStatus'] = bestResult
+        ? (bestResult.isCurrAvbl
+            ? 'CURR_AVBL'
+            : (bestResult.isAvailable ? 'AVAILABLE' : (bestResult.isDeparted ? 'DEPARTED' : 'NOT_AVAILABLE')))
+        : 'CHECKING';
+
+      monitoredTrains.push({
+        trainNumber: trainNo,
+        trainName,
+        departureTime: train.departureTime || '12:00',
+        arrivalTime: train.arrivalTime || '--:--',
+        duration: train.duration || '--',
+        classes,
+        lastStatus,
+        seatsCount: bestResult?.seatsCount || 0,
+        statusText: bestResult?.statusText || 'Checking live status',
+        matchedClass,
+        fare: bestResult?.fare,
+        lastCheckedAt: nowIso,
+        bookingUrl: 'https://www.irctc.co.in/nget/train-search'
+      });
+
+      if (bestResult?.isAvailable) {
+        availableTrainsList.push({
+          trainNumber: trainNo,
+          trainName,
+          departureTime: train.departureTime,
+          arrivalTime: train.arrivalTime,
+          duration: train.duration,
+          travelClass: matchedClass,
+          fare: bestResult.fare,
+          seatsCount: bestResult.seatsCount,
+          statusCode: bestResult.statusCode,
+          statusText: bestResult.statusText,
+          bookingUrl: 'https://www.irctc.co.in/nget/train-search'
+        });
+      }
+    }
+
+    const primary = availableTrainsList[0];
+    const routeRadar: RadarJob = {
+      id: radarId || `shared_${rawFrom}_${rawTo}_${journeyDate}`,
+      clientId: 'shared_public',
+      mode: 'ROUTE',
+      fromCode: rawFrom,
+      fromName: fromStn?.name || rawFrom,
+      toCode: rawTo,
+      toName: toStn?.name || rawTo,
+      journeyDate,
+      travelClass,
+      quota,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      lastCheckedAt: nowIso,
+      status: availableTrainsList.length > 0 ? 'SEAT_FOUND' : 'ACTIVE',
+      checkCount: 1,
+      failureCount: 0,
+      lastStatusText: availableTrainsList.length > 0
+        ? `${availableTrainsList.length} train(s) have seats available!`
+        : `Checked ${monitoredTrains.length} trains on ${rawFrom} -> ${rawTo}`,
+      monitoredTrains,
+      foundSeatInfo: primary ? {
+        trainNumber: primary.trainNumber,
+        trainName: primary.trainName,
+        availableBerths: primary.seatsCount,
+        availabilityCode: primary.statusText,
+        detectedAt: nowIso,
+        bookingUrl: 'https://www.irctc.co.in/nget/train-search',
+        travelClass: primary.travelClass || travelClass,
+        quota,
+        departureTime: primary.departureTime,
+        arrivalTime: primary.arrivalTime,
+        duration: primary.duration,
+        estimatedFare: primary.fare,
+        allAvailableTrains: availableTrainsList
+      } : undefined
+    };
+
+    return res.json({
+      success: true,
+      source: 'live_lookup',
+      radar: routeRadar
+    });
+  } catch (err: any) {
+    console.error('[RadarAPI] public-lookup error:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to resolve shared radar',
+      details: err?.message
+    });
+  }
 });
 
 /**
@@ -421,7 +934,76 @@ radarRouter.post('/:id/scan', async (req, res) => {
  */
 radarRouter.get('/:id/trains', async (req, res) => {
   const radar = RadarStore.getRadarById(req.params.id);
-  if (!radar) return res.status(404).json({ error: 'Radar not found' });
+  if (!radar) {
+    const rawFrom = typeof req.query.from === 'string' ? req.query.from.trim().toUpperCase() : '';
+    const rawTo = typeof req.query.to === 'string' ? req.query.to.trim().toUpperCase() : '';
+    const journeyDate = (typeof req.query.date === 'string' && req.query.date.trim())
+      ? req.query.date.trim()
+      : new Date().toISOString().split('T')[0];
+    const quota = (typeof req.query.quota === 'string' && req.query.quota.trim())
+      ? req.query.quota.trim().toUpperCase()
+      : 'GN';
+    const travelClass = (typeof req.query.class === 'string' && req.query.class.trim())
+      ? req.query.class.trim().toUpperCase()
+      : 'ANY';
+
+    if (rawFrom && rawTo) {
+      try {
+        const routeTrains = await fetchRealIrctcTrains(rawFrom, rawTo, journeyDate, quota, false);
+        const mapped: MonitoredTrainStatus[] = routeTrains.map((t) => {
+          let parsed: ReturnType<typeof RadarScheduler.parseSeatStatus> | null = null;
+          let matchedClass = travelClass;
+          if (t.avaiblitycache && Object.keys(t.avaiblitycache).length > 0) {
+            if (travelClass === 'ANY' || travelClass === 'ALL') {
+              for (const [cls, cacheItem] of Object.entries(t.avaiblitycache)) {
+                const candidate = RadarScheduler.parseSeatStatus(cacheItem);
+                if (candidate.isAvailable) {
+                  if (!parsed || (!parsed.isCurrAvbl && candidate.isCurrAvbl) || (candidate.seatsCount > parsed.seatsCount)) {
+                    parsed = candidate;
+                    matchedClass = cls;
+                  }
+                }
+              }
+              if (!parsed) {
+                parsed = RadarScheduler.parseSeatStatus(Object.values(t.avaiblitycache)[0]);
+              }
+            } else {
+              const cacheItem = t.avaiblitycache[travelClass] || Object.values(t.avaiblitycache)[0];
+              if (cacheItem) {
+                parsed = RadarScheduler.parseSeatStatus(cacheItem);
+              }
+            }
+          }
+          return {
+            trainNumber: t.trainNumber,
+            trainName: t.trainName,
+            departureTime: t.departureTime,
+            arrivalTime: t.arrivalTime,
+            duration: t.duration,
+            classes: t.classes || [travelClass],
+            lastStatus: parsed
+              ? (parsed.isCurrAvbl ? 'CURR_AVBL' : (parsed.isAvailable ? 'AVAILABLE' : (parsed.isDeparted ? 'DEPARTED' : 'NOT_AVAILABLE')))
+              : 'CHECKING',
+            seatsCount: parsed?.seatsCount || 0,
+            statusText: parsed?.statusText || 'Checking availability...',
+            matchedClass,
+            fare: parsed?.fare,
+            lastCheckedAt: new Date().toISOString(),
+            bookingUrl: 'https://www.irctc.co.in/nget/train-search'
+          };
+        });
+        return res.json({
+          radarId: req.params.id,
+          mode: 'ROUTE',
+          monitoredTrains: mapped,
+          foundSeatInfo: undefined
+        });
+      } catch (err) {
+        console.warn('[RadarAPI] Live /:id/trains fallback error:', err);
+      }
+    }
+    return res.status(404).json({ error: 'Radar not found' });
+  }
 
   if (radar.mode === 'ROUTE' && (!radar.monitoredTrains || radar.monitoredTrains.length === 0)) {
     try {
@@ -606,14 +1188,64 @@ function buildFallbackRadarFromQuery(query: Record<string, any>): RadarJob {
   };
 }
 
+async function resolveRadarForShareImage(query: Record<string, any>, paramId?: string): Promise<RadarJob> {
+  const radarId = paramId || (typeof query.radarId === 'string' ? query.radarId : '');
+  const fromCode = typeof query.from === 'string' ? query.from.trim().toUpperCase() : '';
+  const toCode = typeof query.to === 'string' ? query.to.trim().toUpperCase() : '';
+  const trainNumber = typeof query.train === 'string' ? query.train.trim() : '';
+  const journeyDate = typeof query.date === 'string' ? query.date.trim() : '';
+  const travelClass = typeof query.class === 'string' ? query.class.trim().toUpperCase() : '';
+  const quota = typeof query.quota === 'string' ? query.quota.trim().toUpperCase() : '';
+  const mode = typeof query.mode === 'string' ? query.mode.trim().toUpperCase() : '';
+
+  const stored = RadarStore.findMatchingPublicRadar({
+    radarId: radarId || undefined,
+    mode: mode || undefined,
+    trainNumber: trainNumber || undefined,
+    fromCode: fromCode || undefined,
+    toCode: toCode || undefined,
+    journeyDate: journeyDate || undefined,
+    travelClass: travelClass || undefined,
+    quota: quota || undefined
+  });
+
+  if (stored && (stored.foundSeatInfo || (stored.monitoredTrains && stored.monitoredTrains.length > 0))) {
+    return stored;
+  }
+
+  if (fromCode && toCode) {
+    try {
+      const liveRadar = await Promise.race<RadarJob | null>([
+        resolveLiveRadarFromQuery({
+          radarId: radarId || stored?.id,
+          mode,
+          from: fromCode,
+          to: toCode,
+          date: journeyDate,
+          travelClass,
+          quota,
+          train: trainNumber
+        }),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500))
+      ]);
+      if (liveRadar) {
+        return liveRadar;
+      }
+    } catch {
+      // fall back cleanly below
+    }
+  }
+
+  return stored || buildFallbackRadarFromQuery({ ...query, ...(radarId ? { radarId } : {}) });
+}
+
 /**
  * GET /api/radar/share-image.png
- * Dynamic PNG card for WhatsApp OpenGraph previews when sharing query-param links
+ * Dynamic PNG card for WhatsApp OpenGraph previews when sharing query-param or short links
  */
-radarRouter.get('/share-image.png', (req, res) => {
+radarRouter.get('/share-image.png', async (req, res) => {
   try {
-    const radarId = typeof req.query.radarId === 'string' ? req.query.radarId : '';
-    const radar = (radarId ? RadarStore.getRadarById(radarId) : undefined) || buildFallbackRadarFromQuery(req.query);
+    const radar = await resolveRadarForShareImage(req.query as Record<string, any>);
     const pngBuffer = renderRadarSharePngBuffer(radar);
     res.setHeader('Content-Type', 'image/png');
     res.setHeader('Cache-Control', 'public, max-age=60');
@@ -628,9 +1260,9 @@ radarRouter.get('/share-image.png', (req, res) => {
  * GET /api/radar/:id/share-image.png
  * Dynamic PNG card embedding SeatScout branding + live radar details for WhatsApp link previews
  */
-radarRouter.get('/:id/share-image.png', (req, res) => {
+radarRouter.get('/:id/share-image.png', async (req, res) => {
   try {
-    const radar = RadarStore.getRadarById(req.params.id) || buildFallbackRadarFromQuery({ ...req.query, radarId: req.params.id });
+    const radar = await resolveRadarForShareImage(req.query as Record<string, any>, req.params.id);
     const pngBuffer = renderRadarSharePngBuffer(radar);
     res.setHeader('Content-Type', 'image/png');
     res.setHeader('Cache-Control', 'public, max-age=30');
@@ -654,41 +1286,28 @@ radarRouter.post('/:id/share/whatsapp', async (req, res) => {
 
     const { phone, availabilityUrl, customNote } = req.body || {};
     const configuredPublicOrigin = (process.env.PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
+    const isConfiguredSafeHttps =
+      /^https:\/\//i.test(configuredPublicOrigin) &&
+      !/^https:\/\/(ais-(?:dev|pre)-|localhost|127\.0\.0\.1)/i.test(configuredPublicOrigin);
     const reqHost = (req.get('host') || '').toLowerCase();
-    const isPrivateReqHost =
+    const reqProto = ((req.headers['x-forwarded-proto'] as string) || req.protocol || 'http').split(',')[0].trim();
+    const isPrivateOrInsecureHost =
       !reqHost ||
       reqHost.startsWith('ais-dev-') ||
       reqHost.startsWith('ais-pre-') ||
       reqHost.startsWith('localhost') ||
-      reqHost.startsWith('127.0.0.1');
-    const reqProto = ((req.headers['x-forwarded-proto'] as string) || req.protocol || 'http').split(',')[0].trim();
-    const publicOrigin = configuredPublicOrigin || (!isPrivateReqHost ? `${reqProto}://${reqHost}` : 'http://seatscout.duckdns.org');
+      reqHost.startsWith('127.0.0.1') ||
+      reqProto !== 'https';
+    const publicOrigin =
+      (isConfiguredSafeHttps ? configuredPublicOrigin : '') ||
+      (!isPrivateOrInsecureHost ? `${reqProto}://${reqHost}` : 'https://seatscout-90983624846.us-west1.run.app');
 
-    const radarParams = new URLSearchParams({
-      screen: 'monitoring',
-      radarId: radar.id,
-      mode: radar.mode,
-      from: radar.fromCode,
-      to: radar.toCode,
-      date: radar.journeyDate,
-      class: radar.travelClass,
-      quota: radar.quota
-    });
-    if (radar.trainNumber) radarParams.set('train', radar.trainNumber);
-    const defaultRadarLink = `${publicOrigin}/?${radarParams.toString()}`;
+    const defaultRadarLink = `${publicOrigin}/r/${encodeShortRadarSlug(radar)}`;
 
     let liveLink = (typeof availabilityUrl === 'string' && availabilityUrl.trim())
       ? availabilityUrl.trim()
       : defaultRadarLink;
-    liveLink = liveLink.replace(/^https?:\/\/(ais-(?:dev|pre)-[^/]+|localhost(?::\d+)?|127\.0\.0\.1(?::\d+)?)/i, publicOrigin);
-
-    const searchLink = `${publicOrigin}/?${new URLSearchParams({
-      from: radar.fromCode,
-      to: radar.toCode,
-      date: radar.journeyDate,
-      class: radar.travelClass,
-      quota: radar.quota
-    }).toString()}`;
+    liveLink = liveLink.replace(/^https?:\/\/(ais-(?:dev|pre)-[^/]+|localhost(?::\d+)?|127\.0\.0\.1(?::\d+)?|seatscout\.duckdns\.org)/i, publicOrigin);
 
     const fromLabel = radar.fromName && radar.fromName !== radar.fromCode
       ? `${radar.fromName} (${radar.fromCode})`
@@ -750,11 +1369,12 @@ radarRouter.post('/:id/share/whatsapp', async (req, res) => {
       }
     }
 
+    const headerTitle = radar.mode === 'TRAIN'
+      ? `*SeatScout — ${radar.trainNumber || ''} ${radar.trainName || 'Train Alert'}*`.replace(/\s+/g, ' ').trim()
+      : '*SeatScout — Live Route Seat Alert*';
+
     const messageLines = [
-      'Hi, from *SeatScout*!',
-      '',
-      liveLink,
-      '',
+      headerTitle,
       `Route: ${fromLabel} -> ${toLabel}`,
       `Date: ${formatPrettyDate(radar.journeyDate)} | Class: ${classLabel} | Quota: ${radar.quota}`,
       '',
@@ -767,14 +1387,26 @@ radarRouter.post('/:id/share/whatsapp', async (req, res) => {
 
     messageLines.push(
       '',
-      '*Quick Links:*',
-      `- Search Trains on SeatScout: ${searchLink}`,
-      `- Open Live Radar: ${liveLink}`,
-      `- Book on IRCTC: https://www.irctc.co.in/nget/train-search`
+      '*Live Radar & Availability:*',
+      liveLink,
+      '',
+      '*Book on IRCTC:*',
+      'https://www.irctc.co.in/nget/train-search'
     );
 
     const messageText = messageLines.join('\n');
     const metaStatus = MetaWhatsappService.getIntegrationStatus();
+
+    const shareImageParams = new URLSearchParams({
+      from: radar.fromCode,
+      to: radar.toCode,
+      date: radar.journeyDate,
+      class: radar.travelClass,
+      quota: radar.quota,
+      mode: radar.mode,
+      ...(radar.trainNumber ? { train: radar.trainNumber } : {})
+    });
+    const shareImageUrl = `${publicOrigin}/api/radar/${encodeURIComponent(radar.id)}/share-image.png?${shareImageParams.toString()}`;
 
     // If no recipient phone provided, prepare universal wa.me share URL so user can select any contact/group
     if (!phone || !String(phone).trim()) {
@@ -784,6 +1416,7 @@ radarRouter.post('/:id/share/whatsapp', async (req, res) => {
         deliveredViaMetaApi: false,
         provider: 'WHATSAPP_DIRECT',
         whatsappDirectUrl,
+        imageUrl: shareImageUrl,
         messageText,
         metaStatus,
         details: 'WhatsApp share link generated. Open WhatsApp to choose any contact or group.'
@@ -793,7 +1426,8 @@ radarRouter.post('/:id/share/whatsapp', async (req, res) => {
     const dispatchResult = await MetaWhatsappService.sendAvailabilityShareWhatsapp({
       toPhone: String(phone).trim(),
       message: messageText,
-      previewUrl: true
+      previewUrl: true,
+      imageUrl: shareImageUrl
     });
 
     if (dispatchResult.deliveredViaMetaApi) {

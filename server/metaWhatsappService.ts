@@ -342,8 +342,9 @@ export class MetaWhatsappService {
     toPhone: string;
     message: string;
     previewUrl?: boolean;
+    imageUrl?: string;
   }): Promise<MetaWhatsappDispatchResult & { deliveredViaMetaApi: boolean }> {
-    const { toPhone, message, previewUrl = true } = params;
+    const { toPhone, message, previewUrl = true, imageUrl } = params;
     const config = this.getMetaConfig();
     const cleanPhone = this.formatPhoneForWhatsapp(toPhone);
     const whatsappDirectUrl = cleanPhone
@@ -392,16 +393,28 @@ export class MetaWhatsappService {
 
     try {
       const endpoint = `https://graph.facebook.com/v20.0/${config.phoneNumberId}/messages`;
-      const payload = {
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to: cleanPhone,
-        type: 'text',
-        text: {
-          preview_url: previewUrl,
-          body: message
-        }
-      };
+      const sendImageCard = Boolean(imageUrl && /^https:\/\//i.test(imageUrl) && message.length <= 1024);
+      const payload = sendImageCard
+        ? {
+            messaging_product: 'whatsapp',
+            recipient_type: 'individual',
+            to: cleanPhone,
+            type: 'image',
+            image: {
+              link: imageUrl,
+              caption: message
+            }
+          }
+        : {
+            messaging_product: 'whatsapp',
+            recipient_type: 'individual',
+            to: cleanPhone,
+            type: 'text',
+            text: {
+              preview_url: previewUrl,
+              body: message
+            }
+          };
 
       const res = await fetch(endpoint, {
         method: 'POST',

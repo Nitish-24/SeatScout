@@ -14,6 +14,7 @@ import { RadarStore } from './server/radarStore.js';
 import { phoneNotificationRouter } from './server/phoneNotificationRouter.js';
 import { emailNotificationRouter } from './server/emailNotificationRouter.js';
 import { RadarScheduler } from './server/radarScheduler.js';
+import { decodeShortRadarSlug } from './server/shortLink.js';
 import {
   searchStations as searchAllStations,
   getStationByCode,
@@ -589,41 +590,85 @@ function escapeHtmlAttr(str: string): string {
     .replace(/>/g, '&gt;');
 }
 
-function injectRadarOpenGraphMeta(html: string, req: express.Request): string {
-  const radarId = typeof req.query.radarId === 'string' ? req.query.radarId : '';
-  const fromParam = typeof req.query.from === 'string' ? req.query.from.toUpperCase() : '';
-  const toParam = typeof req.query.to === 'string' ? req.query.to.toUpperCase() : '';
+function injectRadarOpenGraphMeta(
+  html: string,
+  req: express.Request,
+  overrideParams?: Record<string, string>
+): string {
+  const q = overrideParams || (req.query as Record<string, any>);
+  const radarId = typeof q.radarId === 'string' ? q.radarId : '';
+  const fromParam = typeof q.from === 'string' ? q.from.toUpperCase() : '';
+  const toParam = typeof q.to === 'string' ? q.to.toUpperCase() : '';
+  const dateParam = typeof q.date === 'string' ? q.date : '';
+  const classParam = typeof q.class === 'string' ? q.class.toUpperCase() : '';
+  const quotaParam = typeof q.quota === 'string' ? q.quota.toUpperCase() : '';
+  const trainParam = typeof q.train === 'string' ? q.train : '';
+  const modeParam = typeof q.mode === 'string' ? q.mode.toUpperCase() : '';
 
   const proto = ((req.headers['x-forwarded-proto'] as string) || req.protocol || 'http').split(',')[0].trim();
   const host = (req.get('host') || 'localhost:3000').toLowerCase();
   const configuredPublic = (process.env.PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
-  const isPrivateHost =
+  const isConfiguredSafeHttps =
+    /^https:\/\//i.test(configuredPublic) &&
+    !/^https:\/\/(ais-(?:dev|pre)-|localhost|127\.0\.0\.1)/i.test(configuredPublic);
+  const isPrivateOrInsecureHost =
     host.startsWith('ais-dev-') ||
     host.startsWith('ais-pre-') ||
     host.startsWith('localhost') ||
-    host.startsWith('127.0.0.1');
-  const origin = configuredPublic || (!isPrivateHost ? `${proto}://${req.get('host')}` : 'http://seatscout.duckdns.org');
+    host.startsWith('127.0.0.1') ||
+    proto !== 'https';
+  const origin =
+    (isConfiguredSafeHttps ? configuredPublic : '') ||
+    (!isPrivateOrInsecureHost ? `${proto}://${req.get('host')}` : 'https://seatscout-90983624846.us-west1.run.app');
+
+  const insertOgImageTags = (doc: string, tags: string) => {
+    const ogTypeMatch = doc.match(/<meta\s+property="og:type"[^>]*>/i);
+    if (ogTypeMatch && ogTypeMatch[0]) {
+      return doc.replace(ogTypeMatch[0], `${ogTypeMatch[0]}\n${tags}`);
+    }
+    return doc.replace('</head>', `${tags}\n  </head>`);
+  };
 
   if (!radarId && (!fromParam || !toParam)) {
     const defaultOgImage = `${origin}/api/radar/share-image.png`;
-    return html.replace(
-      '</head>',
-      `  <meta property="og:image" content="${escapeHtmlAttr(defaultOgImage)}" />\n    <meta name="twitter:image" content="${escapeHtmlAttr(defaultOgImage)}" />\n  </head>`
-    );
+    const tags = [
+      `    <meta property="og:url" content="${escapeHtmlAttr(`${origin}${req.originalUrl || '/'}`)}" />`,
+      `    <meta property="og:image" content="${escapeHtmlAttr(defaultOgImage)}" />`,
+      `    <meta property="og:image:secure_url" content="${escapeHtmlAttr(defaultOgImage)}" />`,
+      `    <meta property="og:image:type" content="image/png" />`,
+      `    <meta property="og:image:width" content="1200" />`,
+      `    <meta property="og:image:height" content="630" />`,
+      `    <meta name="twitter:image" content="${escapeHtmlAttr(defaultOgImage)}" />`
+    ].join('\n');
+    return insertOgImageTags(html, tags);
   }
 
-  const radar = radarId ? RadarStore.getRadarById(radarId) : undefined;
+  const radar = RadarStore.findMatchingPublicRadar({
+    radarId: radarId || undefined,
+    mode: modeParam || undefined,
+    trainNumber: trainParam || undefined,
+    fromCode: fromParam || undefined,
+    toCode: toParam || undefined,
+    journeyDate: dateParam || undefined,
+    travelClass: classParam || undefined,
+    quota: quotaParam || undefined
+  });
+
   const fromCode = radar?.fromCode || fromParam || 'NDLS';
   const toCode = radar?.toCode || toParam || 'CDG';
-  const journeyDate = radar?.journeyDate || (typeof req.query.date === 'string' ? req.query.date : '');
-  const travelClass = radar?.travelClass || (typeof req.query.class === 'string' ? req.query.class : 'ANY');
-  const quota = radar?.quota || (typeof req.query.quota === 'string' ? req.query.quota : 'GN');
+  const journeyDate = radar?.journeyDate || dateParam;
+  const travelClass = radar?.travelClass || classParam || 'ANY';
+  const quota = radar?.quota || quotaParam || 'GN';
+  const trainNo = radar?.trainNumber || trainParam;
+  const modeStr = radar?.mode || modeParam || (trainNo ? 'TRAIN' : 'ROUTE');
 
   const ogTitle = radar
     ? (radar.mode === 'ROUTE'
       ? `SeatScout · ${fromCode} -> ${toCode} Live Seat Radar`
       : `SeatScout · ${radar.trainNumber} ${radar.trainName || ''} (${fromCode} -> ${toCode})`)
-    : `SeatScout · ${fromCode} -> ${toCode} Live Seat Radar`;
+    : (modeStr === 'TRAIN' && trainNo
+      ? `SeatScout · Train ${trainNo} (${fromCode} -> ${toCode}) Live Radar`
+      : `SeatScout · ${fromCode} -> ${toCode} Live Seat Radar`);
 
   let ogDesc = `Live IRCTC berth availability on ${fromCode} to ${toCode}${journeyDate ? ` (${journeyDate})` : ''} · Class ${travelClass} · Quota ${quota}.`;
   if (radar?.foundSeatInfo) {
@@ -633,28 +678,116 @@ function injectRadarOpenGraphMeta(html: string, req: express.Request): string {
       : `${radar.foundSeatInfo.trainNumber} ${radar.foundSeatInfo.trainName}: ${radar.foundSeatInfo.availabilityCode} (${radar.foundSeatInfo.availableBerths} berths available).`;
   }
 
+  const imageQueryStr = new URLSearchParams({
+    from: fromCode,
+    to: toCode,
+    date: journeyDate,
+    class: travelClass,
+    quota,
+    ...(trainNo ? { train: trainNo } : {}),
+    ...(modeStr ? { mode: modeStr } : {})
+  }).toString();
+
   const imageUrl = radar
-    ? `${origin}/api/radar/${encodeURIComponent(radar.id)}/share-image.png`
-    : `${origin}/api/radar/share-image.png?${new URLSearchParams({
-        from: fromCode,
-        to: toCode,
-        date: journeyDate,
-        class: travelClass,
-        quota,
-        ...(typeof req.query.train === 'string' ? { train: req.query.train } : {}),
-        ...(typeof req.query.mode === 'string' ? { mode: req.query.mode } : {})
-      }).toString()}`;
+    ? `${origin}/api/radar/${encodeURIComponent(radar.id)}/share-image.png?${imageQueryStr}`
+    : `${origin}/api/radar/share-image.png?${imageQueryStr}`;
+
+  const canonicalUrl = `${origin}${req.originalUrl || '/'}`;
 
   let updated = html
     .replace(/<title>[^<]*<\/title>/i, `<title>${escapeHtmlAttr(ogTitle)}</title>`)
+    .replace(/<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i, `<meta name="description" content="${escapeHtmlAttr(ogDesc)}" />`)
     .replace(/<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i, `<meta property="og:title" content="${escapeHtmlAttr(ogTitle)}" />`)
     .replace(/<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i, `<meta property="og:description" content="${escapeHtmlAttr(ogDesc)}" />`);
 
-  updated = updated.replace(
-    '</head>',
-    `  <meta property="og:image" content="${escapeHtmlAttr(imageUrl)}" />\n    <meta property="og:image:width" content="1200" />\n    <meta property="og:image:height" content="630" />\n    <meta name="twitter:image" content="${escapeHtmlAttr(imageUrl)}" />\n  </head>`
-  );
-  return updated;
+  const imageTags = [
+    `    <meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}" />`,
+    `    <meta property="og:image" content="${escapeHtmlAttr(imageUrl)}" />`,
+    `    <meta property="og:image:secure_url" content="${escapeHtmlAttr(imageUrl)}" />`,
+    `    <meta property="og:image:type" content="image/png" />`,
+    `    <meta property="og:image:width" content="1200" />`,
+    `    <meta property="og:image:height" content="630" />`,
+    `    <meta property="og:image:alt" content="${escapeHtmlAttr(ogTitle)}" />`,
+    `    <meta name="twitter:image" content="${escapeHtmlAttr(imageUrl)}" />`
+  ].join('\n');
+
+  return insertOgImageTags(updated, imageTags);
+}
+
+function buildShortLinkRedirect(slug: string): { targetUrl: string; ogParams: Record<string, string> } {
+  const existingById = RadarStore.getRadarById(slug);
+  if (existingById) {
+    const params = new URLSearchParams({
+      screen: 'monitoring',
+      radarId: existingById.id,
+      mode: existingById.mode,
+      from: existingById.fromCode,
+      to: existingById.toCode,
+      date: existingById.journeyDate,
+      class: existingById.travelClass,
+      quota: existingById.quota
+    });
+    if (existingById.trainNumber) params.set('train', existingById.trainNumber);
+    return {
+      targetUrl: `/?${params.toString()}`,
+      ogParams: {
+        radarId: existingById.id,
+        mode: existingById.mode,
+        from: existingById.fromCode,
+        to: existingById.toCode,
+        date: existingById.journeyDate,
+        class: existingById.travelClass,
+        quota: existingById.quota,
+        ...(existingById.trainNumber ? { train: existingById.trainNumber } : {})
+      }
+    };
+  }
+
+  const decoded = decodeShortRadarSlug(slug);
+  if (decoded) {
+    const matched = RadarStore.findMatchingPublicRadar({
+      mode: decoded.mode,
+      trainNumber: decoded.trainNumber,
+      fromCode: decoded.fromCode,
+      toCode: decoded.toCode,
+      journeyDate: decoded.journeyDate,
+      travelClass: decoded.travelClass,
+      quota: decoded.quota
+    });
+
+    const params = new URLSearchParams({
+      screen: 'monitoring',
+      ...(matched ? { radarId: matched.id } : {}),
+      mode: decoded.mode,
+      from: decoded.fromCode,
+      to: decoded.toCode,
+      date: decoded.journeyDate,
+      class: decoded.travelClass,
+      quota: decoded.quota
+    });
+    if (decoded.trainNumber) params.set('train', decoded.trainNumber);
+    return {
+      targetUrl: `/?${params.toString()}`,
+      ogParams: {
+        ...(matched ? { radarId: matched.id } : {}),
+        mode: decoded.mode,
+        from: decoded.fromCode,
+        to: decoded.toCode,
+        date: decoded.journeyDate,
+        class: decoded.travelClass,
+        quota: decoded.quota,
+        ...(decoded.trainNumber ? { train: decoded.trainNumber } : {})
+      }
+    };
+  }
+
+  return { targetUrl: '/?screen=monitoring', ogParams: {} };
+}
+
+function isLinkPreviewCrawler(req: express.Request): boolean {
+  if (req.method === 'HEAD') return true;
+  const ua = String(req.headers['user-agent'] || '').toLowerCase();
+  return /whatsapp|facebookexternalhit|facebot|meta-external|twitterbot|telegrambot|slackbot|discordbot|linkedinbot|applebot|opengraph|linkpreview|curl|wget|okhttp|cfnetwork|bot|crawler|spider/.test(ua);
 }
 
 // Vite middleware in dev or static files in production
@@ -663,6 +796,25 @@ async function start() {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa'
+    });
+
+    // Short-link redirect + OpenGraph preview for WhatsApp/browsers
+    app.get('/r/:slug', async (req, res, next) => {
+      const { targetUrl, ogParams } = buildShortLinkRedirect(req.params.slug);
+      if (!isLinkPreviewCrawler(req)) {
+        return res.redirect(302, targetUrl);
+      }
+      try {
+        const rawHtml = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf-8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+        const withOg = injectRadarOpenGraphMeta(transformed, req, ogParams);
+        return res.status(200).set({
+          'Content-Type': 'text/html',
+          'Cache-Control': 'public, max-age=30, s-maxage=30'
+        }).end(withOg);
+      } catch (err) {
+        return next(err);
+      }
     });
 
     // Inject dynamic OpenGraph tags on shared radar page requests before Vite SPA fallback
@@ -681,6 +833,26 @@ async function start() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
+
+    // Short-link redirect + OpenGraph preview for WhatsApp/browsers
+    app.get('/r/:slug', (req, res) => {
+      const { targetUrl, ogParams } = buildShortLinkRedirect(req.params.slug);
+      if (!isLinkPreviewCrawler(req)) {
+        return res.redirect(302, targetUrl);
+      }
+      const indexPath = path.join(distPath, 'index.html');
+      try {
+        const rawHtml = fs.readFileSync(indexPath, 'utf-8');
+        const withOg = injectRadarOpenGraphMeta(rawHtml, req, ogParams);
+        return res.status(200).set({
+          'Content-Type': 'text/html',
+          'Cache-Control': 'public, max-age=30, s-maxage=30'
+        }).end(withOg);
+      } catch {
+        return res.redirect(302, targetUrl);
+      }
+    });
+
     app.use(express.static(distPath, { index: false }));
     app.get('*', (req, res) => {
       const indexPath = path.join(distPath, 'index.html');

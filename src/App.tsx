@@ -43,6 +43,7 @@ import { RadarDashboard } from './components/RadarDashboard';
 import { AmbientRailwayBackground } from './components/AmbientRailwayBackground';
 import { RadarApiService } from './services/radarApiService';
 import { ServerRadarJob, TrainClass, QuotaType } from './types';
+import { decodeShortRadarSlug } from './utils/publicUrl';
 
 export default function App() {
   const [watches, setWatches] = useState<SeatScoutWatch[]>(() => {
@@ -60,6 +61,9 @@ export default function App() {
   // 24/7 Backend Server Radars State
   const [serverRadars, setServerRadars] = useState<ServerRadarJob[]>([]);
   const [highlightRadarId, setHighlightRadarId] = useState<string | null>(null);
+  const [sharedRadar, setSharedRadar] = useState<ServerRadarJob | null>(null);
+  const [isLoadingSharedRadar, setIsLoadingSharedRadar] = useState<boolean>(false);
+  const [isTrackingSharedRadar, setIsTrackingSharedRadar] = useState<boolean>(false);
 
   // Screen State: 'create' | 'monitoring' | 'history' | 'how_it_works'
   const [currentScreen, setCurrentScreen] = useState<'create' | 'monitoring' | 'history' | 'how_it_works'>('create');
@@ -416,16 +420,60 @@ export default function App() {
     });
   }, [serverRadars, settings.soundEnabled, settings.volume]);
 
-  // Handle URL deep-links from push notifications (e.g. /?screen=monitoring&radarId=...)
+  // Handle universal deep-links from WhatsApp shares (/r/:slug or ?screen=monitoring) or push notifications
   useEffect(() => {
     try {
+      const pathMatch = window.location.pathname.match(/^\/r\/([^/]+)/i);
+      const shortSlug = pathMatch ? pathMatch[1] : '';
+      const decodedShort = shortSlug ? decodeShortRadarSlug(shortSlug) : null;
+
       const params = new URLSearchParams(window.location.search);
       const screenParam = params.get('screen');
-      const radarIdParam = params.get('radarId');
-      if (screenParam === 'monitoring' || screenParam === 'radar') {
+      const radarIdParam = params.get('radarId') || (shortSlug && !decodedShort ? shortSlug : null);
+      const modeParam = params.get('mode') || decodedShort?.mode || null;
+      const fromParam = params.get('from') || decodedShort?.fromCode || null;
+      const toParam = params.get('to') || decodedShort?.toCode || null;
+      const dateParam = params.get('date') || decodedShort?.journeyDate || null;
+      const classParam = params.get('class') || decodedShort?.travelClass || null;
+      const quotaParam = params.get('quota') || decodedShort?.quota || null;
+      const trainParam = params.get('train') || params.get('trainNumber') || decodedShort?.trainNumber || null;
+
+      const hasRouteParams = Boolean(fromParam && toParam);
+      if (shortSlug || screenParam === 'monitoring' || screenParam === 'radar' || radarIdParam) {
         setCurrentScreen('monitoring');
         if (radarIdParam) {
           setHighlightRadarId(radarIdParam);
+        }
+
+        if (radarIdParam || hasRouteParams) {
+          let cancelled = false;
+          setIsLoadingSharedRadar(true);
+          RadarApiService.lookupSharedRadar({
+            radarId: radarIdParam,
+            mode: modeParam,
+            from: fromParam,
+            to: toParam,
+            date: dateParam,
+            travelClass: classParam,
+            quota: quotaParam,
+            train: trainParam
+          })
+            .then((resolved) => {
+              if (!cancelled && resolved?.radar) {
+                setSharedRadar(resolved.radar);
+                setHighlightRadarId(resolved.radar.id);
+              }
+            })
+            .catch((err) => {
+              console.warn('[App] Universal shared radar lookup failed:', err);
+            })
+            .finally(() => {
+              if (!cancelled) setIsLoadingSharedRadar(false);
+            });
+
+          return () => {
+            cancelled = true;
+          };
         }
       }
     } catch {
@@ -1091,6 +1139,79 @@ export default function App() {
     }, 300);
   };
 
+  // Refresh a cross-device shared radar via universal public-lookup
+  const handleRefreshSharedRadar = async (target: ServerRadarJob) => {
+    setIsLoadingSharedRadar(true);
+    try {
+      const resolved = await RadarApiService.lookupSharedRadar({
+        radarId: target.id,
+        mode: target.mode,
+        from: target.fromCode,
+        to: target.toCode,
+        date: target.journeyDate,
+        travelClass: target.travelClass,
+        quota: target.quota,
+        train: target.trainNumber
+      });
+      if (resolved?.radar) {
+        setSharedRadar(resolved.radar);
+      }
+    } catch (err) {
+      console.warn('Failed to refresh shared radar:', err);
+    } finally {
+      setIsLoadingSharedRadar(false);
+    }
+  };
+
+  // Save a shared radar onto the current device for 24/7 monitoring & alerts
+  const handleTrackSharedRadar = async (target: ServerRadarJob) => {
+    setIsTrackingSharedRadar(true);
+    try {
+      const res = await RadarApiService.createRadar({
+        mode: target.mode,
+        trainNumber: target.trainNumber,
+        trainName: target.trainName,
+        fromCode: target.fromCode,
+        fromName: target.fromName,
+        toCode: target.toCode,
+        toName: target.toName,
+        journeyDate: target.journeyDate,
+        travelClass: target.travelClass,
+        quota: target.quota,
+        departureTime: target.departureTime,
+        trains: target.monitoredTrains?.map((t) => ({
+          trainNumber: t.trainNumber,
+          trainName: t.trainName,
+          departureTime: t.departureTime,
+          arrivalTime: t.arrivalTime,
+          duration: t.duration,
+          classes: t.classes
+        }))
+      });
+      if (res?.radar) {
+        setHighlightRadarId(res.radar.id);
+        setSharedRadar(null);
+        await refreshServerRadars(true);
+      }
+    } catch (err) {
+      console.warn('Failed to track shared radar on this device:', err);
+    } finally {
+      setIsTrackingSharedRadar(false);
+    }
+  };
+
+  const handleDismissSharedRadar = () => {
+    setSharedRadar(null);
+    try {
+      if (typeof window !== 'undefined' && window.location.search) {
+        const cleanUrl = `${window.location.pathname}`;
+        window.history.replaceState({}, '', cleanUrl);
+      }
+    } catch {
+      // Ignore history errors
+    }
+  };
+
   const activeWatchesCount = watches.filter((w) => w.status === 'monitoring' || w.status === 'seat_found').length;
   const activeServerRadarsCount = serverRadars.filter((r) => r.status === 'ACTIVE' || r.status === 'SEAT_FOUND').length;
   // Radar nav count strictly reflects active 24/7 backend radars
@@ -1192,6 +1313,12 @@ export default function App() {
         {currentScreen === 'monitoring' && (
           <RadarDashboard
             radars={serverRadars}
+            sharedRadar={sharedRadar}
+            isLoadingSharedRadar={isLoadingSharedRadar}
+            isTrackingSharedRadar={isTrackingSharedRadar}
+            onRefreshSharedRadar={handleRefreshSharedRadar}
+            onTrackSharedRadar={handleTrackSharedRadar}
+            onDismissSharedRadar={handleDismissSharedRadar}
             onRefreshRadars={refreshServerRadars}
             onNavigateToSearch={() => setCurrentScreen('create')}
             soundEnabled={settings.soundEnabled}

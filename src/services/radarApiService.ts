@@ -143,8 +143,45 @@ export class RadarApiService {
     return data.count || 0;
   }
 
-  public static async getRadarTrains(id: string): Promise<{ monitoredTrains: MonitoredTrainStatus[]; foundSeatInfo?: any }> {
-    const res = await fetch(`/api/radar/${id}/trains`);
+  public static async lookupSharedRadar(params: {
+    radarId?: string | null;
+    mode?: string | null;
+    from?: string | null;
+    to?: string | null;
+    date?: string | null;
+    travelClass?: string | null;
+    quota?: string | null;
+    train?: string | null;
+  }): Promise<{ radar: ServerRadarJob; source: 'radar_store' | 'live_lookup' } | null> {
+    const qs = new URLSearchParams();
+    if (params.radarId) qs.set('radarId', params.radarId);
+    if (params.mode) qs.set('mode', params.mode);
+    if (params.from) qs.set('from', params.from);
+    if (params.to) qs.set('to', params.to);
+    if (params.date) qs.set('date', params.date);
+    if (params.travelClass) qs.set('class', params.travelClass);
+    if (params.quota) qs.set('quota', params.quota);
+    if (params.train) qs.set('train', params.train);
+
+    const res = await fetch(`/api/radar/public-lookup?${qs.toString()}`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data?.success || !data?.radar) return null;
+    return { radar: data.radar, source: data.source || 'live_lookup' };
+  }
+
+  public static async getRadarTrains(
+    id: string,
+    fallback?: { from?: string; to?: string; date?: string; travelClass?: string; quota?: string }
+  ): Promise<{ monitoredTrains: MonitoredTrainStatus[]; foundSeatInfo?: any }> {
+    const qs = new URLSearchParams();
+    if (fallback?.from) qs.set('from', fallback.from);
+    if (fallback?.to) qs.set('to', fallback.to);
+    if (fallback?.date) qs.set('date', fallback.date);
+    if (fallback?.travelClass) qs.set('class', fallback.travelClass);
+    if (fallback?.quota) qs.set('quota', fallback.quota);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const res = await fetch(`/api/radar/${id}/trains${suffix}`);
     if (!res.ok) throw new Error('Failed to fetch radar trains');
     return await res.json();
   }

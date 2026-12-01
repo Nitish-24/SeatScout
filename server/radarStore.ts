@@ -131,6 +131,63 @@ export class RadarStore {
     }) || null;
   }
 
+  /**
+   * Find best matching radar across all clients by ID or route/train parameters for shared link previews
+   */
+  public static findMatchingPublicRadar(params: {
+    radarId?: string;
+    mode?: string;
+    trainNumber?: string;
+    fromCode?: string;
+    toCode?: string;
+    journeyDate?: string;
+    travelClass?: string;
+    quota?: string;
+  }): RadarJob | null {
+    if (params.radarId) {
+      const byId = this.getRadarById(params.radarId);
+      if (byId) return byId;
+    }
+
+    const from = (params.fromCode || '').trim().toUpperCase();
+    const to = (params.toCode || '').trim().toUpperCase();
+    if (!from || !to) return null;
+
+    const train = (params.trainNumber || '').trim();
+    const mode = (params.mode || (train ? 'TRAIN' : 'ROUTE')).toUpperCase();
+    const date = (params.journeyDate || '').trim();
+    const cls = (params.travelClass || '').trim().toUpperCase();
+    const quota = (params.quota || '').trim().toUpperCase();
+
+    const candidates = this.getAllRadars().filter((r) => {
+      if (r.fromCode.toUpperCase() !== from || r.toCode.toUpperCase() !== to) return false;
+      if (date && r.journeyDate !== date) return false;
+      if (mode === 'TRAIN' && train) {
+        return r.mode === 'TRAIN' && r.trainNumber === train;
+      }
+      return r.mode === 'ROUTE';
+    });
+
+    if (candidates.length === 0) return null;
+
+    const score = (r: RadarJob) => {
+      let s = r.status === 'SEAT_FOUND' ? 300 : r.status === 'ACTIVE' ? 200 : r.status === 'PAUSED' ? 100 : 0;
+      if (cls && r.travelClass.toUpperCase() === cls) s += 20;
+      if (quota && r.quota.toUpperCase() === quota) s += 10;
+      if (r.foundSeatInfo) s += 50;
+      if ((r.monitoredTrains?.length || 0) > 0) s += 15;
+      return s;
+    };
+
+    candidates.sort((a, b) => {
+      const diff = score(b) - score(a);
+      if (diff !== 0) return diff;
+      return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+    });
+
+    return candidates[0];
+  }
+
   public static saveRadar(radar: RadarJob): RadarJob {
     const map = this.loadRadars();
     map.set(radar.id, radar);
