@@ -36,6 +36,7 @@ import { POPULAR_STATIONS, CLASS_LABELS, QUOTA_DETAILS } from '../data/trainData
 import { playSeatAlertSound, sendDesktopNotification, isInIframe } from '../utils/audioAlert';
 import { getCachedStation } from '../services/stationService';
 import { renderRadarShareImageDataUrl, renderRadarShareImageBlob } from '../utils/radarShareImage';
+import { buildSeatScoutShareLinks } from '../utils/publicUrl';
 
 export const getStationDisplayName = (code: string, explicitName?: string): string => {
   if (!code) return explicitName || '';
@@ -1316,21 +1317,7 @@ const ViewTrainsModal: React.FC<ViewTrainsModalProps> = ({ radar, onClose, onRef
 };
 
 function buildAvailabilityShareUrl(radar: ServerRadarJob): string {
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const params = new URLSearchParams({
-    screen: 'monitoring',
-    radarId: radar.id,
-    mode: radar.mode,
-    from: radar.fromCode,
-    to: radar.toCode,
-    date: radar.journeyDate,
-    class: radar.travelClass,
-    quota: radar.quota
-  });
-  if (radar.trainNumber) {
-    params.set('train', radar.trainNumber);
-  }
-  return `${origin}/?${params.toString()}`;
+  return buildSeatScoutShareLinks(radar).radarLink;
 }
 
 function formatShareDate(isoDate: string): string {
@@ -1353,6 +1340,7 @@ function buildAvailabilityPreviewText(
   const fromLabel = fromDisplay !== radar.fromCode ? `${fromDisplay} (${radar.fromCode})` : radar.fromCode;
   const toLabel = toDisplay !== radar.toCode ? `${toDisplay} (${radar.toCode})` : radar.toCode;
   const classLabel = radar.travelClass === 'ANY' ? 'Any Class' : radar.travelClass;
+  const { searchLink, irctcLink } = buildSeatScoutShareLinks(radar);
 
   let statusBlock = `Status: ${radar.lastStatusText || 'Monitoring live availability'}`;
   if (radar.foundSeatInfo) {
@@ -1396,12 +1384,11 @@ function buildAvailabilityPreviewText(
     }
   }
 
-  const headerTitle = radar.mode === 'ROUTE'
-    ? '*SeatScout — Live Route Seat Alert*'
-    : `*SeatScout — ${radar.trainNumber} ${radar.trainName || 'Train Alert'}*`.trim();
-
   const lines = [
-    headerTitle,
+    'Hi, from *SeatScout*!',
+    '',
+    availabilityUrl,
+    '',
     `Route: ${fromLabel} -> ${toLabel}`,
     `Date: ${formatShareDate(radar.journeyDate)} | Class: ${classLabel} | Quota: ${radar.quota}`,
     '',
@@ -1414,9 +1401,10 @@ function buildAvailabilityPreviewText(
 
   lines.push(
     '',
-    `*Live Radar & Availability:*\n${availabilityUrl}`,
-    '',
-    `*Book on IRCTC:*\nhttps://www.irctc.co.in/nget/train-search`
+    '*Quick Links:*',
+    `- Search Trains on SeatScout: ${searchLink}`,
+    `- Open Live Radar: ${availabilityUrl}`,
+    `- Book on IRCTC: ${irctcLink}`
   );
 
   return lines.join('\n');

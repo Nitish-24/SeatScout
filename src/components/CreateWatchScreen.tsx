@@ -54,25 +54,60 @@ export const CreateWatchScreen: React.FC<CreateWatchScreenProps> = ({
   activeRadars = [],
   onRefreshRadars
 }) => {
-  // Dynamic initial date: Tomorrow
+  // Optional deep-link query params from shared links (/?from=CDG&to=NDLS&date=...&class=...&quota=...)
+  const initialQueryParams = useMemo(() => {
+    try {
+      if (typeof window === 'undefined') return null;
+      return new URLSearchParams(window.location.search);
+    } catch {
+      return null;
+    }
+  }, []);
+
+  // Dynamic initial date: Tomorrow (or shared URL date)
   const defaultJourneyDate = useMemo(() => {
+    const qDate = initialQueryParams?.get('date');
+    if (qDate && /^\d{4}-\d{2}-\d{2}$/.test(qDate)) {
+      return qDate;
+    }
     const d = new Date();
     d.setDate(d.getDate() + 1);
     return formatDateISO(d);
-  }, []);
+  }, [initialQueryParams]);
 
   // Form State
-  const [fromStation, setFromStation] = useState<Station>(() => 
-    getCachedStation('CDG') || POPULAR_STATIONS.find(s => s.code === 'CDG') || { code: 'CDG', name: 'Chandigarh Junction', city: 'Chandigarh', state: 'Punjab' }
-  );
-  const [toStation, setToStation] = useState<Station>(() => 
-    getCachedStation('NDLS') || POPULAR_STATIONS.find(s => s.code === 'NDLS') || { code: 'NDLS', name: 'New Delhi Railway Station', city: 'New Delhi', state: 'Delhi' }
-  );
+  const [fromStation, setFromStation] = useState<Station>(() => {
+    const code = (initialQueryParams?.get('from') || 'CDG').trim().toUpperCase();
+    return (
+      getCachedStation(code) ||
+      POPULAR_STATIONS.find((s) => s.code === code) ||
+      (code === 'CDG'
+        ? { code: 'CDG', name: 'Chandigarh Junction', city: 'Chandigarh', state: 'Punjab' }
+        : { code, name: code, city: code, state: '' })
+    );
+  });
+  const [toStation, setToStation] = useState<Station>(() => {
+    const code = (initialQueryParams?.get('to') || 'NDLS').trim().toUpperCase();
+    return (
+      getCachedStation(code) ||
+      POPULAR_STATIONS.find((s) => s.code === code) ||
+      (code === 'NDLS'
+        ? { code: 'NDLS', name: 'New Delhi Railway Station', city: 'New Delhi', state: 'Delhi' }
+        : { code, name: code, city: code, state: '' })
+    );
+  });
   const fromStationCode = fromStation.code;
   const toStationCode = toStation.code;
   const [journeyDate, setJourneyDate] = useState<string>(defaultJourneyDate);
-  const [quota, setQuota] = useState<QuotaType>('GN');
-  const [selectedClassFilter, setSelectedClassFilter] = useState<string>('ALL');
+  const [quota, setQuota] = useState<QuotaType>(() => {
+    const qQuota = (initialQueryParams?.get('quota') || '').trim().toUpperCase();
+    return (['GN', 'TQ', 'PT', 'LD', 'SS'].includes(qQuota) ? qQuota : 'GN') as QuotaType;
+  });
+  const [selectedClassFilter, setSelectedClassFilter] = useState<string>(() => {
+    const qClass = (initialQueryParams?.get('class') || '').trim().toUpperCase();
+    if (!qClass || qClass === 'ANY' || qClass === 'ALL') return 'ALL';
+    return qClass;
+  });
   const [trainQuery, setTrainQuery] = useState<string>('');
   const [isLoadingTrains, setIsLoadingTrains] = useState<boolean>(true);
   const [trainsList, setTrainsList] = useState<TrainSchedule[]>([]);

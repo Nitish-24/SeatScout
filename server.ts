@@ -594,9 +594,15 @@ function injectRadarOpenGraphMeta(html: string, req: express.Request): string {
   const fromParam = typeof req.query.from === 'string' ? req.query.from.toUpperCase() : '';
   const toParam = typeof req.query.to === 'string' ? req.query.to.toUpperCase() : '';
 
-  const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'https';
-  const host = req.get('host') || 'localhost:3000';
-  const origin = `${proto.split(',')[0].trim()}://${host}`;
+  const proto = ((req.headers['x-forwarded-proto'] as string) || req.protocol || 'http').split(',')[0].trim();
+  const host = (req.get('host') || 'localhost:3000').toLowerCase();
+  const configuredPublic = (process.env.PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
+  const isPrivateHost =
+    host.startsWith('ais-dev-') ||
+    host.startsWith('ais-pre-') ||
+    host.startsWith('localhost') ||
+    host.startsWith('127.0.0.1');
+  const origin = configuredPublic || (!isPrivateHost ? `${proto}://${req.get('host')}` : 'http://seatscout.duckdns.org');
 
   if (!radarId && (!fromParam || !toParam)) {
     const defaultOgImage = `${origin}/api/radar/share-image.png`;

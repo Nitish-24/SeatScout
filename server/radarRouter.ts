@@ -653,9 +653,42 @@ radarRouter.post('/:id/share/whatsapp', async (req, res) => {
     }
 
     const { phone, availabilityUrl, customNote } = req.body || {};
-    const liveLink = (typeof availabilityUrl === 'string' && availabilityUrl.trim())
+    const configuredPublicOrigin = (process.env.PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
+    const reqHost = (req.get('host') || '').toLowerCase();
+    const isPrivateReqHost =
+      !reqHost ||
+      reqHost.startsWith('ais-dev-') ||
+      reqHost.startsWith('ais-pre-') ||
+      reqHost.startsWith('localhost') ||
+      reqHost.startsWith('127.0.0.1');
+    const reqProto = ((req.headers['x-forwarded-proto'] as string) || req.protocol || 'http').split(',')[0].trim();
+    const publicOrigin = configuredPublicOrigin || (!isPrivateReqHost ? `${reqProto}://${reqHost}` : 'http://seatscout.duckdns.org');
+
+    const radarParams = new URLSearchParams({
+      screen: 'monitoring',
+      radarId: radar.id,
+      mode: radar.mode,
+      from: radar.fromCode,
+      to: radar.toCode,
+      date: radar.journeyDate,
+      class: radar.travelClass,
+      quota: radar.quota
+    });
+    if (radar.trainNumber) radarParams.set('train', radar.trainNumber);
+    const defaultRadarLink = `${publicOrigin}/?${radarParams.toString()}`;
+
+    let liveLink = (typeof availabilityUrl === 'string' && availabilityUrl.trim())
       ? availabilityUrl.trim()
-      : 'https://www.irctc.co.in/nget/train-search';
+      : defaultRadarLink;
+    liveLink = liveLink.replace(/^https?:\/\/(ais-(?:dev|pre)-[^/]+|localhost(?::\d+)?|127\.0\.0\.1(?::\d+)?)/i, publicOrigin);
+
+    const searchLink = `${publicOrigin}/?${new URLSearchParams({
+      from: radar.fromCode,
+      to: radar.toCode,
+      date: radar.journeyDate,
+      class: radar.travelClass,
+      quota: radar.quota
+    }).toString()}`;
 
     const fromLabel = radar.fromName && radar.fromName !== radar.fromCode
       ? `${radar.fromName} (${radar.fromCode})`
@@ -717,12 +750,11 @@ radarRouter.post('/:id/share/whatsapp', async (req, res) => {
       }
     }
 
-    const headerTitle = radar.mode === 'ROUTE'
-      ? '*SeatScout — Live Route Seat Alert*'
-      : `*SeatScout — ${radar.trainNumber} ${radar.trainName || 'Train Alert'}*`.trim();
-
     const messageLines = [
-      headerTitle,
+      'Hi, from *SeatScout*!',
+      '',
+      liveLink,
+      '',
       `Route: ${fromLabel} -> ${toLabel}`,
       `Date: ${formatPrettyDate(radar.journeyDate)} | Class: ${classLabel} | Quota: ${radar.quota}`,
       '',
@@ -735,9 +767,10 @@ radarRouter.post('/:id/share/whatsapp', async (req, res) => {
 
     messageLines.push(
       '',
-      `*Live Radar & Availability:*\n${liveLink}`,
-      '',
-      `*Book on IRCTC:*\nhttps://www.irctc.co.in/nget/train-search`
+      '*Quick Links:*',
+      `- Search Trains on SeatScout: ${searchLink}`,
+      `- Open Live Radar: ${liveLink}`,
+      `- Book on IRCTC: https://www.irctc.co.in/nget/train-search`
     );
 
     const messageText = messageLines.join('\n');
