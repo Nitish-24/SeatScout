@@ -1,15 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
-  ArrowRight, 
   ArrowLeftRight,
-  Clock, 
-  Users,
   Search,
   RefreshCw,
   ChevronDown,
   Radio,
-  Train,
-  AlertCircle
+  Train
 } from 'lucide-react';
 import { 
   Station, 
@@ -19,7 +15,7 @@ import {
   TrainSchedule,
   ServerRadarJob
 } from '../types';
-import { POPULAR_STATIONS, POPULAR_ROUTES, CLASS_LABELS } from '../data/trainData';
+import { POPULAR_STATIONS, POPULAR_ROUTES } from '../data/trainData';
 import { DatePickerCalendar, formatDateISO } from './DatePickerCalendar';
 import { TrainAvailabilityStrip } from './TrainAvailabilityStrip';
 import { ChartingCountdownWidget } from './ChartingCountdownWidget';
@@ -408,62 +404,54 @@ export const CreateWatchScreen: React.FC<CreateWatchScreenProps> = ({
     <div className="max-w-4xl mx-auto py-5 sm:py-8 px-4 space-y-6">
       
       {/* Animated Hero Stage & Concept Header */}
-      <div className="text-center space-y-4">
+      <div className="text-center space-y-3">
         <HeroTrainCrossing />
 
-        <div className="space-y-2">
-          <p className="text-xs font-semibold text-blue-600 dark:text-blue-400 tracking-wide">
-            Live IRCTC Berth Availability <span aria-hidden="true">·</span> Current Booking Radar
-          </p>
+        <div className="space-y-1.5">
           <h1 className="text-2xl sm:text-4xl font-extrabold text-white tracking-tight text-balance max-w-2xl mx-auto">
-            Search Trains & Check Real-Time Availability
+            Search Trains & Live Seats
           </h1>
-          <p className="text-slate-400 text-xs sm:text-sm max-w-xl mx-auto leading-relaxed">
-            Explore real-time seat availability across Indian Railways. Watch for Current Booking berths that open immediately after chart preparation.
+          <p className="text-slate-400 text-xs sm:text-sm max-w-lg mx-auto leading-relaxed">
+            Check real-time IRCTC availability and get alerted the moment Current Booking opens.
           </p>
         </div>
       </div>
 
       {/* Primary Search Bar Box */}
-      <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 sm:p-7 shadow-xl shadow-slate-950/40 space-y-6">
+      <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 sm:p-6 shadow-xl shadow-slate-950/40 space-y-5">
         
-        {/* Common Routes */}
-        <div>
-          <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-2">
-            Common Routes
-          </label>
-          <div className="flex flex-wrap gap-2">
-            {POPULAR_ROUTES.slice(0, 6).map((r) => {
-              const isSelected = fromStationCode === r.from && toStationCode === r.to;
-              return (
-                <button
-                  key={`${r.from}-${r.to}`}
-                  type="button"
-                  onClick={() => handleSelectRoute(r.from, r.to)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                    isSelected
-                      ? 'bg-blue-600 text-white font-bold shadow-md shadow-blue-500/20'
-                      : 'bg-slate-950 border border-slate-800 text-slate-300 hover:border-slate-700 hover:text-white'
-                  }`}
-                >
-                  {r.label}
-                </button>
-              );
-            })}
-          </div>
+        {/* Popular Routes */}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-semibold text-slate-400 mr-1">Popular:</span>
+          {POPULAR_ROUTES.slice(0, 6).map((r) => {
+            const isSelected = fromStationCode === r.from && toStationCode === r.to;
+            return (
+              <button
+                key={`${r.from}-${r.to}`}
+                type="button"
+                onClick={() => handleSelectRoute(r.from, r.to)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  isSelected
+                    ? 'bg-blue-600 text-white font-bold shadow-sm'
+                    : 'bg-slate-950 border border-slate-800 text-slate-300 hover:border-slate-700 hover:text-white'
+                }`}
+              >
+                {r.label}
+              </button>
+            );
+          })}
         </div>
 
-        {/* Station Selectors with Autocomplete across all 9,000+ Indian Railway Stations */}
+        {/* Station Selectors */}
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-          
           <div className="sm:col-span-5">
             <StationAutocomplete
               id="watch-from-station"
-              label="Origin Station (From)"
+              label="From"
               value={fromStationCode}
               disabledCode={toStationCode}
               onChange={(s) => setFromStation(s)}
-              placeholder="Search station or city (e.g. NDLS, Gorakhpur)..."
+              placeholder="Station or city (e.g. NDLS)..."
             />
           </div>
 
@@ -481,19 +469,17 @@ export const CreateWatchScreen: React.FC<CreateWatchScreenProps> = ({
           <div className="sm:col-span-5">
             <StationAutocomplete
               id="watch-to-station"
-              label="Destination Station (To)"
+              label="To"
               value={toStationCode}
               disabledCode={fromStationCode}
               onChange={(s) => setToStation(s)}
-              placeholder="Search destination station or city..."
+              placeholder="Destination station or city..."
             />
           </div>
-
         </div>
 
         {/* Date, Class & Quota Row */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
-          
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
           <div>
             <DatePickerCalendar
               value={journeyDate}
@@ -502,30 +488,18 @@ export const CreateWatchScreen: React.FC<CreateWatchScreenProps> = ({
             />
           </div>
 
-          {/* Travel Class Selector */}
           <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="block text-xs font-semibold text-slate-300">
-                Travel Class
-              </label>
-              {selectedClassFilter === 'ALL' ? (
-                <span className="text-[10px] font-semibold text-blue-400 bg-blue-500/10 border border-blue-500/20 px-2 py-0.5 rounded-md">
-                  All Classes (Default)
-                </span>
-              ) : (
-                <span className="text-[10px] font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-md font-mono">
-                  {selectedClassFilter} Selected
-                </span>
-              )}
-            </div>
+            <label htmlFor="select-travel-class" className="block text-xs font-semibold text-slate-300 mb-1.5">
+              Travel Class
+            </label>
             <div className="relative">
               <select
                 id="select-travel-class"
                 value={selectedClassFilter}
                 onChange={(e) => setSelectedClassFilter(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-750 rounded-xl pl-3.5 pr-10 py-3 text-sm text-white font-medium focus:border-emerald-500 focus:outline-none appearance-none cursor-pointer"
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-3.5 pr-10 py-3 text-sm text-white font-medium focus:border-blue-500 focus:outline-none appearance-none cursor-pointer"
               >
-                <option value="ALL">All Classes (Search & Radar All)</option>
+                <option value="ALL">All Classes</option>
                 <option value="3A">AC 3-Tier (3A)</option>
                 <option value="2A">AC 2-Tier (2A)</option>
                 <option value="1A">AC First Class (1A)</option>
@@ -539,64 +513,42 @@ export const CreateWatchScreen: React.FC<CreateWatchScreenProps> = ({
                 <ChevronDown className="w-4 h-4" />
               </div>
             </div>
-            <p className="text-[11px] text-slate-400 mt-1.5">
-              {selectedClassFilter === 'ALL'
-                ? 'Monitors availability across all AC, Chair Car & Sleeper coaches.'
-                : (CLASS_LABELS[selectedClassFilter]?.description || 'Filtered travel class')}
-            </p>
           </div>
 
           <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="block text-xs font-semibold text-slate-300">
-                Booking Quota
-              </label>
-              {quota === 'GN' ? (
-                <span className="text-[10px] font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-md">
-                  Default (General)
-                </span>
-              ) : (
-                <span className="text-[10px] font-semibold text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-md">
-                  Special Quota Active
-                </span>
-              )}
-            </div>
+            <label htmlFor="select-booking-quota" className="block text-xs font-semibold text-slate-300 mb-1.5">
+              Quota
+            </label>
             <div className="relative">
               <select
+                id="select-booking-quota"
                 value={quota}
                 onChange={(e) => setQuota(e.target.value as QuotaType)}
-                className="w-full bg-slate-950 border border-slate-750 rounded-xl pl-3.5 pr-10 py-3 text-sm text-white font-medium focus:border-emerald-500 focus:outline-none appearance-none cursor-pointer"
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-3.5 pr-10 py-3 text-sm text-white font-medium focus:border-blue-500 focus:outline-none appearance-none cursor-pointer"
               >
-                <option value="GN">General (GN) — Standard Public (Default)</option>
-                <option value="TQ">Tatkal (TQ) — Emergency Short-Notice Quota</option>
-                <option value="SS">Senior Citizen (SS) — Lower Berth Quota</option>
-                <option value="LD">Ladies (LD) — Solo Female Quota</option>
-                <option value="HP">Physically Handicapped (HP) — Divyangjan</option>
+                <option value="GN">General (GN)</option>
+                <option value="TQ">Tatkal (TQ)</option>
+                <option value="SS">Senior Citizen (SS)</option>
+                <option value="LD">Ladies (LD)</option>
+                <option value="HP">Divyangjan (HP)</option>
               </select>
               <div className="absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none text-slate-400">
                 <ChevronDown className="w-4 h-4" />
               </div>
             </div>
-            <p className="text-[11px] text-slate-400 mt-1.5">
-              {quota === 'GN' && 'Standard open booking for all passengers across all classes.'}
-              {quota === 'TQ' && 'Emergency Tatkal quota (opens at 10 AM for AC, 11 AM for Non-AC).'}
-              {quota === 'SS' && 'Lower berth priority for male passengers 60+ and female 45+.'}
-              {quota === 'LD' && 'Reserved berths for solo female travelers and mothers with children.'}
-              {quota === 'HP' && 'Reserved berths for Divyangjan concession certificate holders.'}
-            </p>
           </div>
         </div>
 
-        {/* Train Query & Explicit Search Action */}
-        <div className="pt-3 border-t border-slate-800/80 flex flex-col sm:flex-row items-center gap-3">
+        {/* Train Query & Search Action */}
+        <div className="pt-2 border-t border-slate-800/80 flex flex-col sm:flex-row items-center gap-3">
           <div className="relative flex-1 w-full">
             <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={trainQuery}
               onChange={(e) => setTrainQuery(e.target.value)}
-              placeholder="Optional: Filter by train number (e.g. 12012) or name..."
-              className="w-full bg-slate-950 border border-slate-750 rounded-xl pl-10 pr-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+              placeholder="Filter by train number or name (optional)..."
+              className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-10 pr-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
             />
             {trainQuery && (
               <button
@@ -613,14 +565,14 @@ export const CreateWatchScreen: React.FC<CreateWatchScreenProps> = ({
             type="button"
             onClick={handleManualSearch}
             disabled={isLoadingTrains}
-            className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs flex items-center justify-center space-x-2 shadow-md shadow-emerald-500/20 transition-all cursor-pointer disabled:opacity-50"
+            className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center justify-center space-x-2 shadow-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
           >
             {isLoadingTrains ? (
               <RefreshCw className="w-4 h-4 animate-spin" />
             ) : (
               <Search className="w-4 h-4" />
             )}
-            <span>Search for Results</span>
+            <span>Search Trains</span>
           </button>
         </div>
 
@@ -631,50 +583,39 @@ export const CreateWatchScreen: React.FC<CreateWatchScreenProps> = ({
         
         <div className="flex flex-wrap items-center justify-between gap-3 px-1">
           <div>
-            <h2 className="text-lg font-bold text-white flex items-center space-x-2">
-              <span>Available Trains ({trainsList.length} Trains Found)</span>
-              {isLoadingTrains && <RefreshCw className="w-4 h-4 text-emerald-400 animate-spin" />}
+            <h2 className="text-lg font-bold text-white flex items-center space-x-2 tabular-nums">
+              <span>{trainsList.length} {trainsList.length === 1 ? 'Train' : 'Trains'} Found</span>
+              {isLoadingTrains && <RefreshCw className="w-4 h-4 text-blue-400 animate-spin" />}
             </h2>
             <p className="text-xs text-slate-400">
-              {fromStation.name} ({fromStation.code}) → {toStation.name} ({toStation.code}) on {journeyDate} · {quota} Quota
+              {fromStation.name} ({fromStation.code}) → {toStation.name} ({toStation.code}) · {journeyDate} · {quota} Quota
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            {/* Watch Entire Route Action */}
-            <button
-              type="button"
-              onClick={handleStartRouteRadar}
-              disabled={isStartingRouteRadar || trainsList.length === 0}
-              className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center space-x-2 transition-all cursor-pointer shadow-md ${
-                activeRouteRadar
-                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white ring-2 ring-emerald-400/40 shadow-emerald-900/30'
-                  : 'bg-blue-600 hover:bg-blue-500 text-white shadow-blue-600/30 active:scale-95'
-              }`}
-            >
-              {isStartingRouteRadar ? (
-                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Radio className={`w-3.5 h-3.5 ${activeRouteRadar ? 'animate-pulse text-emerald-200' : 'text-blue-200'}`} />
-              )}
-              <span>
-                {activeRouteRadar
-                  ? `Route Radar Active (${activeRouteRadar.monitoredTrains?.length || trainsList.length} Trains)`
-                  : `Watch Entire Route (${trainsList.length} Trains · ${selectedClassFilter === 'ALL' ? 'All Classes' : selectedClassFilter})`}
-              </span>
-              <span className="hidden sm:inline-block px-1.5 py-0.5 rounded text-[10px] bg-black/30 text-white font-mono uppercase">
-                24/7 Radar
-              </span>
-            </button>
-
-            <div className="hidden md:flex items-center space-x-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-bold shadow-sm">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span>Official Indian Railways Live Timetable</span>
-            </div>
-          </div>
+          <button
+            type="button"
+            onClick={handleStartRouteRadar}
+            disabled={isStartingRouteRadar || trainsList.length === 0}
+            className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center space-x-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm ${
+              activeRouteRadar
+                ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                : 'bg-blue-600 hover:bg-blue-500 text-white'
+            } disabled:opacity-50`}
+          >
+            {isStartingRouteRadar ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Radio className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {activeRouteRadar
+                ? `Watching Route (${activeRouteRadar.monitoredTrains?.length || trainsList.length} Trains)`
+                : `Watch All ${trainsList.length} Trains${selectedClassFilter !== 'ALL' ? ` (${selectedClassFilter})` : ''}`}
+            </span>
+          </button>
         </div>
 
-        {/* 4 Time Slots & Sort Controls */}
+        {/* Compact Single-Row Time & Sort Controls */}
         <TrainSortAndFilterBar
           trains={trainsList}
           selectedSlots={selectedSlots}
@@ -695,21 +636,15 @@ export const CreateWatchScreen: React.FC<CreateWatchScreenProps> = ({
             </div>
             <div className="space-y-1.5 max-w-md mx-auto">
               <h3 className="text-base font-bold text-white">
-                No Direct Trains Found on Indian Railways
+                No Direct Trains Found
               </h3>
               <p className="text-xs text-slate-400 leading-relaxed">
-                There are no scheduled direct trains operating between <span className="font-semibold text-slate-200">{fromStation.name} ({fromStation.code})</span> and <span className="font-semibold text-slate-200">{toStation.name} ({toStation.code})</span> on {journeyDate}.
+                No scheduled direct trains found between <span className="font-semibold text-slate-200">{fromStation.name} ({fromStation.code})</span> and <span className="font-semibold text-slate-200">{toStation.name} ({toStation.code})</span> on {journeyDate}.
               </p>
             </div>
-            <div className="text-xs text-slate-400 bg-slate-950/80 border border-slate-800/80 rounded-2xl p-4 max-w-lg mx-auto text-left space-y-1.5">
-              <p className="font-semibold text-emerald-400 flex items-center space-x-1.5">
-                <AlertCircle className="w-3.5 h-3.5" />
-                <span>Travel Tip for Smaller Railway Stations:</span>
-              </p>
-              <p className="text-[11px] text-slate-400">
-                Smaller stations often connect via nearby junction hubs. Try searching to or from a nearby major junction (such as <span className="text-slate-300 font-mono">NDLS</span> New Delhi, <span className="text-slate-300 font-mono">UMB</span> Ambala Cantt, or <span className="text-slate-300 font-mono">MB</span> Moradabad) to find express connecting services.
-              </p>
-            </div>
+            <p className="text-xs text-slate-400 max-w-md mx-auto">
+              Tip: Try searching via a nearby major junction such as NDLS, UMB, or MB for connecting services.
+            </p>
           </div>
         )}
 
@@ -718,28 +653,25 @@ export const CreateWatchScreen: React.FC<CreateWatchScreenProps> = ({
           <div className="text-center py-10 bg-slate-900/60 border border-slate-800 rounded-3xl p-6 space-y-3">
             <p className="text-sm font-semibold text-slate-300">
               {selectedClassFilter !== 'ALL'
-                ? `No trains found offering travel class "${selectedClassFilter}" (${CLASS_LABELS[selectedClassFilter]?.name || selectedClassFilter}) for the selected time slot.`
-                : `No trains found matching the selected ${slotTarget} time category.`}
-            </p>
-            <p className="text-xs text-slate-500">
-              There are {trainsList.length} total trains available on this route.
+                ? `No trains found offering class "${selectedClassFilter}" in this time slot.`
+                : `No trains found matching the selected ${slotTarget} time slot.`}
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
               {selectedClassFilter !== 'ALL' && (
                 <button
                   type="button"
                   onClick={() => setSelectedClassFilter('ALL')}
-                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs cursor-pointer transition-all inline-flex items-center space-x-1.5"
+                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs cursor-pointer transition-colors"
                 >
-                  <span>Reset to All Classes</span>
+                  Show All Classes
                 </button>
               )}
               <button
                 type="button"
                 onClick={handleSelectAllSlots}
-                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold text-xs cursor-pointer transition-all inline-flex items-center space-x-1.5"
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold text-xs cursor-pointer transition-colors"
               >
-                <span>View All {trainsList.length} Trains</span>
+                Show All {trainsList.length} Trains
               </button>
             </div>
           </div>
@@ -756,47 +688,41 @@ export const CreateWatchScreen: React.FC<CreateWatchScreenProps> = ({
           return (
             <div
               key={train.number}
-              className="bg-slate-900 border border-slate-800 rounded-3xl p-5 sm:p-6 space-y-4 shadow-lg hover:border-slate-700 transition-all"
+              className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-sm hover:border-slate-700 transition-colors"
             >
               {/* Train Header Info */}
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-base font-extrabold text-white">
-                      {train.number} - {train.name}
-                    </span>
-                    <span className="px-2 py-0.5 rounded-md bg-slate-800 text-emerald-400 font-mono text-[11px] font-bold">
-                      {train.type}
-                    </span>
+                  <div className="flex flex-wrap items-center gap-2 text-sm sm:text-base font-bold text-white">
+                    <span className="tabular-nums">{train.number} · {train.name}</span>
+                    {train.type && (
+                      <span className="text-xs font-medium text-slate-400">
+                        · {train.type}
+                      </span>
+                    )}
                     {train.isNearby && (
-                      <span className="px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[11px] font-semibold">
-                        Nearby Station Route ({train.fromCode} → {train.toCode})
+                      <span className="text-xs font-medium text-amber-400">
+                        · Nearby ({train.fromCode} → {train.toCode})
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center space-x-3 text-xs text-slate-400">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-400 tabular-nums">
                     <span className="font-semibold text-slate-200">{train.departureTime} ({train.fromCode || fromStation.code})</span>
-                    <span>→</span>
+                    <span aria-hidden="true">→</span>
                     <span className="font-semibold text-slate-200">{train.arrivalTime} ({train.toCode || toStation.code})</span>
-                    <span>•</span>
+                    <span aria-hidden="true">·</span>
                     <span>{train.duration}</span>
-                    <span>•</span>
-                    <span>Runs: {train.runsOn?.join(', ') || 'All Days'}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{train.runsOn?.length === 7 || !train.runsOn ? 'Daily' : train.runsOn.join(', ')}</span>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div title={train.chartingTimeNote || undefined}>
                   <ChartingCountdownWidget
                     compact
                     journeyDate={journeyDate}
                     departureTime={train.departureTime}
                   />
-                  {train.chartingTimeNote && (
-                    <div className="text-[11px] text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 px-3 py-1 rounded-xl flex items-center space-x-1.5 font-medium">
-                      <Clock className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                      <span>{train.chartingTimeNote}</span>
-                    </div>
-                  )}
                 </div>
               </div>
 

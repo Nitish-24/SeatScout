@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ExternalLink, Radio, RefreshCw, Sparkles, CheckCircle2, AlertCircle, AlertTriangle, ShieldAlert, ArrowRight, Layers } from 'lucide-react';
+import { ExternalLink, Radio, RefreshCw, CheckCircle2, AlertCircle, AlertTriangle, Layers } from 'lucide-react';
 import { TrainClass, QuotaType } from '../types';
 import { CLASS_LABELS } from '../data/trainData';
 import { DayAvailability } from '../utils/trainAvailability';
@@ -339,34 +339,61 @@ export const TrainAvailabilityStrip: React.FC<TrainAvailabilityStripProps> = ({
   return (
     <div className="rounded-2xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800/90 overflow-hidden shadow-sm space-y-0">
       
-      {/* 1. TOP CLASS TABS (Clean light background in light mode, dark in dark mode) */}
-      <div className="flex items-center space-x-5 px-4 pt-3 pb-0 border-b border-slate-200 dark:border-slate-800 overflow-x-auto scrollbar-none bg-slate-100 dark:bg-slate-900">
-        {displayedClasses.map((cls) => {
-          const classKey = cls as TrainClass;
-          const isCurrent = activeTab === classKey;
-          const labelInfo = CLASS_LABELS[classKey] || { name: classKey, short: classKey };
-          const displayLabel = `${labelInfo.name} (${classKey})`;
+      {/* 1. TOP CLASS TABS + COMPACT REFRESH */}
+      <div className="flex items-center justify-between gap-3 px-4 border-b border-slate-200 dark:border-white/[0.08] bg-slate-100/80 dark:bg-[#0d111a]">
+        <div className="flex items-center space-x-5 pt-3 pb-0 overflow-x-auto scrollbar-none">
+          {displayedClasses.map((cls) => {
+            const classKey = cls as TrainClass;
+            const isCurrent = activeTab === classKey;
+            const labelInfo = CLASS_LABELS[classKey] || { name: classKey, short: classKey };
+            const displayLabel = `${labelInfo.name} (${classKey})`;
 
-          return (
-            <button
-              key={cls}
-              type="button"
-              onClick={() => handleTabClick(classKey)}
-              className={`pb-3 text-xs font-bold transition-all whitespace-nowrap cursor-pointer relative ${
-                isCurrent
-                  ? 'text-slate-950 dark:text-white border-b-2 border-[#f27405] font-black'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200 border-b-2 border-transparent'
-              }`}
-            >
-              {displayLabel}
-            </button>
-          );
-        })}
+            return (
+              <button
+                key={cls}
+                type="button"
+                onClick={() => handleTabClick(classKey)}
+                className={`pb-3 text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer relative ${
+                  isCurrent
+                    ? 'text-slate-950 dark:text-white border-b-2 border-[#f27405] dark:border-sky-400 font-bold'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200 border-b-2 border-transparent font-medium'
+                }`}
+              >
+                {displayLabel}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-2.5 shrink-0 py-2">
+          {refreshSuccess ? (
+            <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hidden sm:inline-flex items-center gap-1 whitespace-nowrap">
+              <CheckCircle2 className="w-3 h-3" />
+              <span>Updated</span>
+            </span>
+          ) : (
+            !isUnavailable && days.length > 0 && (
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:inline tabular-nums whitespace-nowrap">
+                {lastRefreshedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              </span>
+            )
+          )}
+          <button
+            type="button"
+            onClick={handleRefresh}
+            disabled={isRefreshing}
+            className="text-xs text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-white dark:bg-[#181e2c] hover:bg-slate-50 dark:hover:bg-[#20283b] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+            title={`Refresh live ${quota} availability for ${activeTab}`}
+          >
+            <RefreshCw className={`w-3 h-3 ${isRefreshing ? 'animate-spin text-blue-600 dark:text-sky-400' : 'text-slate-500 dark:text-slate-400'}`} />
+            <span>{isRefreshing ? 'Checking...' : 'Refresh'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Class Notice if auto-switched */}
       {classNotice && (
-        <div className="mx-4 mt-2.5 px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 flex items-center space-x-2 text-[11px] text-amber-800 dark:text-amber-300 font-semibold">
+        <div className="mx-4 mt-2.5 px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 flex items-center space-x-2 text-xs text-amber-800 dark:text-amber-300 font-medium">
           <AlertCircle className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
           <span>{classNotice}</span>
         </div>
@@ -374,45 +401,6 @@ export const TrainAvailabilityStrip: React.FC<TrainAvailabilityStripProps> = ({
 
       {/* 2. HORIZONTAL MULTI-DAY AVAILABILITY CARDS STRIP */}
       <div className="p-3.5 sm:p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className={`flex items-center space-x-1.5 px-2.5 py-1 rounded-md border text-[10px] font-bold ${
-              isUnavailable
-                ? 'bg-amber-50 dark:bg-amber-500/10 border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-400'
-                : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/80 text-emerald-800 dark:text-emerald-400'
-            }`}>
-              <span className={`w-1.5 h-1.5 rounded-full ${isUnavailable ? 'bg-amber-500' : 'bg-emerald-600 dark:bg-emerald-400 animate-pulse'}`} />
-              <span>{isUnavailable ? 'Availability Refresh Needed' : 'Official IRCTC Live Data'}</span>
-            </div>
-            <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
-              {quota} Quota · Class {activeTab}
-            </span>
-            {refreshSuccess && (
-              <span className="text-[10px] font-bold text-emerald-800 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/90 px-2 py-0.5 rounded border border-emerald-200 dark:border-emerald-500/40 flex items-center space-x-1 animate-pulse">
-                <CheckCircle2 className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-                <span>Verified Availability</span>
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center space-x-2">
-            {!isUnavailable && days.length > 0 && (
-              <span className="text-[10px] text-slate-500 dark:text-slate-400 hidden sm:inline font-medium">
-                Updated: {lastRefreshedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={handleRefresh}
-              disabled={isRefreshing}
-              className="text-[11px] text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white font-semibold flex items-center space-x-1.5 cursor-pointer bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 transition-all disabled:opacity-50 active:scale-95 shadow-xs"
-              title="Check latest official seat availability"
-            >
-              <RefreshCw className={`w-3 h-3 ${isRefreshing ? 'animate-spin text-blue-600 dark:text-emerald-300' : 'text-slate-500'}`} />
-              <span className="font-semibold">{isRefreshing ? 'Checking Seats...' : 'Refresh Live Data'}</span>
-            </button>
-          </div>
-        </div>
 
         {/* LOADING SKELETON STATE */}
         {isLoading && days.length === 0 && (
@@ -584,20 +572,20 @@ export const TrainAvailabilityStrip: React.FC<TrainAvailabilityStripProps> = ({
 
         {/* 3. SELECTED CARD ACTION BAR */}
         {days.length > 0 && selectedDay && (
-          <div className="p-3.5 rounded-xl bg-slate-100/90 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs mt-2">
+          <div className="p-3 sm:p-3.5 rounded-xl bg-slate-100/90 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs mt-2">
             
-            <div className="flex flex-wrap items-center gap-4">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
               <div>
-                <span className="text-slate-500 dark:text-slate-400 block text-[10px] font-bold uppercase tracking-wider">Selected Date & Fare</span>
-                <span className="font-black text-slate-900 dark:text-white text-xs">
-                  {selectedDay.dayLabel} · ₹{selectedDay.fare}
+                <span className="text-slate-500 dark:text-slate-400 block text-[11px] font-medium">Selected Date</span>
+                <span className="font-bold text-slate-900 dark:text-white text-xs tabular-nums">
+                  {selectedDay.dayLabel}{selectedDay.fare ? ` · ₹${selectedDay.fare}` : ''}
                 </span>
               </div>
 
               <div className="h-6 w-px bg-slate-200 dark:bg-slate-800 hidden sm:block" />
 
               <div>
-                <span className="text-slate-500 dark:text-slate-400 block text-[10px] font-bold uppercase tracking-wider">Current Status</span>
+                <span className="text-slate-500 dark:text-slate-400 block text-[11px] font-medium">Status</span>
                 {(() => {
                   const isDeparted = selectedDay.statusCode === 'DEPARTED' || selectedDay.statusText.toUpperCase().includes('DEPARTED');
                   const isAvailable = (selectedDay.statusCode === 'CURR_AVBL' || selectedDay.statusCode === 'AVAILABLE') && !isDeparted;
@@ -605,7 +593,7 @@ export const TrainAvailabilityStrip: React.FC<TrainAvailabilityStripProps> = ({
                   const isRAC = selectedDay.statusCode === 'RAC';
 
                   return (
-                    <span className={`font-extrabold flex items-center space-x-1.5 ${
+                    <span className={`font-bold tabular-nums ${
                       isDeparted
                         ? 'seat-text-departed'
                         : isAvailable 
@@ -616,10 +604,7 @@ export const TrainAvailabilityStrip: React.FC<TrainAvailabilityStripProps> = ({
                               ? 'seat-text-rac'
                               : 'text-slate-600 dark:text-slate-400'
                     }`}>
-                      {isAvailable && (
-                        <span className="w-2 h-2 rounded-full seat-dot-avbl shrink-0" />
-                      )}
-                      <span>{selectedDay.statusText}</span>
+                      {selectedDay.statusText}
                     </span>
                   );
                 })()}
@@ -629,59 +614,51 @@ export const TrainAvailabilityStrip: React.FC<TrainAvailabilityStripProps> = ({
                 <>
                   <div className="h-6 w-px bg-slate-200 dark:bg-slate-800 hidden sm:block" />
                   <div>
-                    <span className="text-slate-500 dark:text-slate-400 block text-[10px] font-bold uppercase tracking-wider">Confirmation Chance</span>
-                    <span className="font-bold text-blue-600 dark:text-sky-400 text-xs flex items-center space-x-1">
-                      <Sparkles className="w-3 h-3 text-blue-600 dark:text-sky-400" />
-                      <span>{selectedDay.probability}</span>
+                    <span className="text-slate-500 dark:text-slate-400 block text-[11px] font-medium">Chance</span>
+                    <span className="font-semibold text-blue-600 dark:text-sky-400 text-xs tabular-nums">
+                      {selectedDay.probability}
                     </span>
                   </div>
                 </>
               )}
             </div>
 
-            <div className="flex items-center space-x-2">
-              {/* Direct IRCTC Booking link */}
+            <div className="flex flex-wrap items-center gap-2">
               <a
                 href="https://www.irctc.co.in/nget/train-search"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center space-x-1.5 transition-all shadow-sm"
+                className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs inline-flex items-center gap-1.5 transition-colors shadow-sm whitespace-nowrap shrink-0"
               >
-                <span>Book on IRCTC</span>
+                <span>Book IRCTC</span>
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
 
-              {/* Set Radar / Watch Button for active tab class */}
               {onSelectDateForWatch && (
                 <button
                   type="button"
                   onClick={() => onSelectDateForWatch(selectedDay.dateStr, activeTab, selectedDay)}
-                  className={`px-3.5 py-2 rounded-xl font-bold text-xs flex items-center space-x-1.5 transition-all shadow-sm cursor-pointer ${
+                  className={`px-3.5 py-2 rounded-xl font-bold text-xs inline-flex items-center gap-1.5 transition-colors shadow-sm cursor-pointer whitespace-nowrap shrink-0 ${
                     isWatching
-                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white ring-2 ring-emerald-400/40'
+                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
                       : 'bg-[#f27405] hover:bg-[#d96300] text-white'
                   }`}
                   title={`Start 24/7 radar for class ${activeTab}`}
                 >
-                  <Radio className={`w-3.5 h-3.5 ${isWatching ? 'animate-pulse text-emerald-200' : ''}`} />
+                  <Radio className="w-3.5 h-3.5" />
                   <span>{isWatching ? 'Radar Active' : `Watch ${activeTab}`}</span>
                 </button>
               )}
 
-              {/* Set Radar for All Classes on this train */}
               {onSelectDateForWatch && (
                 <button
                   type="button"
                   onClick={() => onSelectDateForWatch(selectedDay.dateStr, 'ANY', selectedDay)}
-                  className={`px-3.5 py-2 rounded-xl font-bold text-xs flex items-center space-x-1.5 transition-all shadow-sm cursor-pointer ${
-                    isWatching
-                      ? 'bg-slate-800 text-slate-300'
-                      : 'bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700'
-                  }`}
+                  className="px-3.5 py-2 rounded-xl font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700"
                   title="Monitor all available classes on this train"
                 >
-                  <Layers className="w-3.5 h-3.5 text-blue-400" />
-                  <span>Watch All Classes</span>
+                  <Layers className="w-3.5 h-3.5 text-blue-500 dark:text-blue-400" />
+                  <span>All Classes</span>
                 </button>
               )}
             </div>

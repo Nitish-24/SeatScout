@@ -1220,7 +1220,7 @@ export default function App() {
   return (
     <div className={`relative min-h-screen flex flex-col font-sans transition-colors duration-200 ${
       theme === 'dark' 
-        ? 'dark bg-black text-slate-100 selection:bg-blue-600 selection:text-white' 
+        ? 'dark bg-[#090b10] text-slate-100 selection:bg-sky-500 selection:text-white' 
         : 'bg-[#f8faff] text-slate-900 selection:bg-blue-600 selection:text-white'
     }`}>
       
@@ -1355,10 +1355,10 @@ export default function App() {
       </main>
 
       {/* Footer */}
-      <footer className="relative z-10 border-t border-blue-100 dark:border-blue-950/80 bg-white/95 dark:bg-black/95 backdrop-blur-sm py-6 text-center text-xs text-slate-500 dark:text-slate-400 transition-colors duration-200">
+      <footer className="relative z-10 border-t border-blue-100 dark:border-white/[0.08] bg-white/95 dark:bg-[#090b10]/90 backdrop-blur-md py-6 text-center text-xs text-slate-500 dark:text-slate-400 transition-colors duration-200">
         <div className="max-w-4xl mx-auto px-4 space-y-1">
           <p className="font-semibold text-slate-700 dark:text-slate-300">
-            SeatScout · Current Booking (<span className="text-blue-600 dark:text-blue-400 font-mono font-bold">CURR_AVBL</span>) Radar for Indian Railways
+            SeatScout · Current Booking (<span className="text-blue-600 dark:text-sky-400 font-mono font-bold">CURR_AVBL</span>) Radar for Indian Railways
           </p>
           <p className="text-[11px] text-slate-500 dark:text-slate-500">
             SeatScout monitors vacant berths released at charting. All bookings are processed through the official IRCTC portal.

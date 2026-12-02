@@ -40,24 +40,24 @@ export const ChartingCountdownWidget: React.FC<ChartingCountdownWidgetProps> = (
   if (compact) {
     if (countdown.status === 'CURRENT_BOOKING_LIVE') {
       return (
-        <span className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/40 text-[11px] font-bold shadow-xs">
-          <Zap className="w-3.5 h-3.5 animate-pulse text-emerald-600 dark:text-emerald-400 shrink-0" />
-          <span>Chart Ready • {countdown.formattedCountdown}</span>
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums whitespace-nowrap">
+          <Zap className="w-3.5 h-3.5 shrink-0" />
+          <span>Chart Ready · {countdown.formattedCountdown}</span>
         </span>
       );
     }
 
     if (countdown.status === 'DEPARTED') {
       return (
-        <span className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-400 border border-slate-200 dark:border-slate-700 text-[11px] font-medium shadow-xs">
+        <span className="inline-flex items-center text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
           <span>Departed</span>
         </span>
       );
     }
 
     return (
-      <span className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-200 border border-sky-200 dark:border-sky-500/40 text-[11px] font-mono font-bold shadow-xs">
-        <Clock className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-700 dark:text-sky-300 tabular-nums whitespace-nowrap">
+        <Clock className="w-3.5 h-3.5 shrink-0" />
         <span>Chart in {countdown.formattedCountdown}</span>
       </span>
     );

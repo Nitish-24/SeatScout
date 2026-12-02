@@ -283,7 +283,7 @@ export const HeroTrainCrossing: React.FC = () => {
       {/* Expanding Intersection Signal Rings */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute left-1/2 top-1/2 w-24 h-24 rounded-full border-2 border-blue-500/60 dark:border-blue-400/70 hero-signal-ripple"
+        className="pointer-events-none absolute left-1/2 top-1/2 w-24 h-24 rounded-full border-2 border-blue-500/60 dark:border-sky-400/70 hero-signal-ripple"
       />
       <div
         aria-hidden="true"
@@ -296,14 +296,14 @@ export const HeroTrainCrossing: React.FC = () => {
         onClick={handleReplayCrossing}
         aria-label="SeatScout intersection animation — click to replay crossing"
         title="Click to replay train crossing"
-        className="hero-intersection-popup hero-seatscout-popup-card absolute left-1/2 top-1/2 z-10 px-4 py-2 rounded-2xl flex items-center gap-2.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 whitespace-nowrap"
+        className="hero-intersection-popup hero-seatscout-popup-card absolute left-1/2 top-1/2 z-10 px-4 py-2 rounded-2xl flex items-center gap-2.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 whitespace-nowrap"
       >
-        <span className="w-7 h-7 rounded-xl bg-blue-600 flex items-center justify-center shrink-0 shadow-sm">
+        <span className="w-7 h-7 rounded-xl bg-gradient-to-tr from-blue-600 to-sky-500 flex items-center justify-center shrink-0 shadow-sm">
           <Radar className="w-4 h-4 text-white-always" />
         </span>
         <span className="text-left leading-tight">
           <span className="block text-sm sm:text-base font-extrabold tracking-tight font-display">
-            Seat<span className="text-blue-600 dark:text-blue-400">Scout</span>
+            Seat<span className="text-blue-600 dark:text-sky-400">Scout</span>
           </span>
           <span className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 tracking-wide">
             Live Berth Radar

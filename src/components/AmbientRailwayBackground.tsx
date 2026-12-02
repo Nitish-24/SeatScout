@@ -170,7 +170,7 @@ export const AmbientRailwayBackground: React.FC = () => {
       {/* Subtle Pointer-Following Ambient Rail Glow */}
       <div
         ref={glowRef}
-        className="hidden sm:block absolute top-0 left-0 w-[420px] h-[420px] rounded-full blur-3xl bg-blue-500/[0.045] dark:bg-blue-500/[0.07] transition-opacity duration-300"
+        className="hidden sm:block absolute top-0 left-0 w-[420px] h-[420px] rounded-full blur-3xl bg-blue-500/[0.045] dark:bg-sky-400/[0.055] transition-opacity duration-300"
         style={{ transform: 'translate3d(calc(50vw - 210px), calc(30vh - 210px), 0)' }}
       />
 
@@ -178,7 +178,7 @@ export const AmbientRailwayBackground: React.FC = () => {
       <div className="absolute inset-x-0 top-[62%] h-6">
         <div className="absolute inset-x-0 top-[15px] h-px ambient-rail-hairline" />
         <div className="absolute inset-x-0 top-[14px] h-[3px] ambient-track-line" />
-        <div className="ambient-train-rtl-slow text-emerald-700 dark:text-sky-400">
+        <div className="ambient-train-rtl-slow text-emerald-700 dark:text-sky-300">
           <AmbientTrainSilhouetteRtl />
         </div>
       </div>
@@ -187,7 +187,7 @@ export const AmbientRailwayBackground: React.FC = () => {
       <div className="absolute inset-x-0 top-[86%] h-6">
         <div className="absolute inset-x-0 top-[15px] h-px ambient-rail-hairline" />
         <div className="absolute inset-x-0 top-[14px] h-[3px] ambient-track-line" />
-        <div className="ambient-train-ltr-fast text-blue-800 dark:text-blue-300">
+        <div className="ambient-train-ltr-fast text-blue-800 dark:text-blue-400">
           <AmbientTrainSilhouetteLtr variant="bullet" />
         </div>
       </div>

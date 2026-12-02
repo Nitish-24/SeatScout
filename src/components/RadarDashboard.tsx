@@ -329,7 +329,7 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
         <div className="bg-gradient-to-r from-blue-50 via-white to-blue-50 dark:from-blue-900/40 dark:via-slate-900 dark:to-blue-950/40 border border-blue-200 dark:border-blue-500/40 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-lg relative">
           <div className="flex items-start space-x-3.5 pr-8 sm:pr-0">
             <div className="p-2.5 rounded-xl bg-blue-500/20 text-blue-400 shrink-0 mt-0.5">
-              <BellRing className="w-5 h-5 animate-bounce" />
+              <BellRing className="w-5 h-5" />
             </div>
             <div>
               <h3 className="text-sm font-bold text-white flex items-center space-x-2">
@@ -390,37 +390,21 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
         </div>
       )}
 
-      {/* Dashboard Top Header & Mode Switcher */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-800">
-        <div>
-          <div className="flex items-center space-x-2.5">
-            <div className="w-8 h-8 rounded-xl bg-blue-600 flex items-center justify-center text-white shadow-md">
-              <Radio className="w-4 h-4" />
-            </div>
-            <div>
-              <h1 className="text-xl font-extrabold text-white tracking-tight">RADAR</h1>
-              <span className="text-[11px] text-slate-400 block font-medium">
-                Server-side 24/7 IRCTC Current Booking Monitor
-              </span>
-            </div>
+      {/* Dashboard Top Header & Actions */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-3 border-b border-slate-800">
+        <div className="flex items-center space-x-2.5">
+          <div className="w-8 h-8 rounded-xl bg-blue-600 flex items-center justify-center text-white shadow-sm">
+            <Radio className="w-4 h-4" />
+          </div>
+          <div>
+            <h1 className="text-lg font-extrabold text-white tracking-tight">My Radars</h1>
+            <span className="text-xs text-slate-400 block">
+              24/7 IRCTC seat & Current Booking monitor
+            </span>
           </div>
         </div>
 
-        <div className="flex items-center space-x-2 flex-wrap gap-y-2">
-
-          {activelyRunningRadars.length > 0 && (
-            <button
-              type="button"
-              onClick={handleExecutePauseAll}
-              disabled={isPausingAll}
-              className="px-3.5 py-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 hover:text-amber-200 text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer shadow-sm active:scale-95 disabled:opacity-50"
-              title="Pause all active radar jobs on server to save bandwidth without deleting the jobs"
-            >
-              <Pause className="w-3.5 h-3.5 text-amber-400" />
-              <span>{isPausingAll ? 'Pausing All...' : `Pause All (${activelyRunningRadars.length})`}</span>
-            </button>
-          )}
-
+        <div className="flex items-center gap-2 flex-wrap">
           {allShareableRadars.length > 0 && (
             <button
               type="button"
@@ -432,8 +416,8 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
                   radars[0];
                 if (preferred) setShareModalRadar(preferred);
               }}
-              className="px-3.5 py-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 hover:text-emerald-200 text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer shadow-sm active:scale-95"
-              title="Share current train availability link via WhatsApp (Meta WhatsApp integration)"
+              className="px-3.5 py-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 hover:text-emerald-200 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              title="Share current train availability link via WhatsApp"
             >
               <Share2 className="w-3.5 h-3.5 text-emerald-400" />
               <span>Share</span>
@@ -443,10 +427,10 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
           <button
             type="button"
             onClick={onNavigateToSearch}
-            className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer shadow-sm"
+            className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm whitespace-nowrap shrink-0"
           >
             <Search className="w-3.5 h-3.5" />
-            <span>Search & Watch</span>
+            <span>Search Trains</span>
           </button>
         </div>
       </div>
@@ -469,38 +453,32 @@ export const RadarDashboard: React.FC<RadarDashboardProps> = ({
         </div>
       )}
 
-      {/* Radar Tabs: ACTIVE RADARS / RADAR HISTORY */}
-      <div className="flex items-center space-x-2 border-b border-slate-800 pb-1">
+      {/* Radar Tabs */}
+      <div className="flex items-center space-x-2 border-b border-slate-800 pb-2">
         <button
           type="button"
           onClick={() => setActiveTab('ACTIVE')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 cursor-pointer ${
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 tabular-nums ${
             activeTab === 'ACTIVE'
-              ? 'bg-blue-600 text-white shadow-md'
+              ? 'bg-blue-600 text-white shadow-sm'
               : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
           }`}
         >
           <Radio className="w-3.5 h-3.5" />
-          <span>ACTIVE RADARS</span>
-          <span className="px-1.5 py-0.5 rounded-full bg-blue-800/80 text-[10px] font-mono">
-            {activeRadars.length}
-          </span>
+          <span>Active ({activeRadars.length})</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('HISTORY')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 cursor-pointer ${
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 tabular-nums ${
             activeTab === 'HISTORY'
-              ? 'bg-blue-600 text-white shadow-md'
+              ? 'bg-blue-600 text-white shadow-sm'
               : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
           }`}
         >
           <Clock className="w-3.5 h-3.5" />
-          <span>RADAR HISTORY</span>
-          <span className="px-1.5 py-0.5 rounded-full bg-slate-800 text-[10px] font-mono">
-            {historyRadars.length}
-          </span>
+          <span>History ({historyRadars.length})</span>
         </button>
       </div>
 
